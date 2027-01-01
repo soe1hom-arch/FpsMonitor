@@ -293,7 +293,7 @@ EOF
                 fi
 
                 PKGJ=null
-                [ -n "$PKG" ] && PKGJ="\\\"$(json_escape "$PKG")\\\""
+                [ -n "$PKG" ] && PKGJ="\\"$(json_escape "$PKG")\\""
 
                 THERM=''
                 FIRST=1
