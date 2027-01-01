@@ -55,6 +55,26 @@ final class ShizukuAccess {
         return transact(ShellUserService.TRANSACTION_COLLECT);
     }
 
+    static void resetConnection() {
+        ServiceConnection currentConn;
+        Shizuku.UserServiceArgs currentArgs;
+        synchronized (LOCK) {
+            remote = null;
+            connecting = null;
+            connectionError = null;
+            currentConn = connection;
+            currentArgs = args;
+            connection = null;
+            args = null;
+        }
+        if (currentConn != null && currentArgs != null) {
+            try {
+                Shizuku.unbindUserService(currentArgs, currentConn, true);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static RootShell.Result transact(int transactionCode) {
         try {
             IBinder binder = connectAndWait();
@@ -63,6 +83,7 @@ final class ShizukuAccess {
             try {
                 data.writeInterfaceToken(ShellUserService.DESCRIPTOR);
                 if (!binder.transact(transactionCode, data, reply, 0)) {
+                    resetConnection();
                     return new RootShell.Result(126, "Shizuku service rejected telemetry request");
                 }
                 reply.readException();
@@ -74,6 +95,7 @@ final class ShizukuAccess {
                 reply.recycle();
             }
         } catch (Exception e) {
+            resetConnection();
             return new RootShell.Result(126, e.getMessage() == null ? "Shizuku unavailable" : e.getMessage());
         }
     }
