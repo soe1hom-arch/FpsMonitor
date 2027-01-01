@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
         brandText.addView(text("FpsMonitor", 19, white, true));
         brandText.addView(text("PERFORMANCE CONTROL CENTER", 9, muted, true));
         brandRow.addView(brandText, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView version = text("APP ONLY • 1.1", 9, mint, true);
+        TextView version = text("APP ONLY • 1.1.1", 9, mint, true);
         version.setPadding(dp(10), dp(8), dp(10), dp(8));
         version.setBackground(round(0x332FE1B4, 30, 1, 0x6645CDAF));
         brandRow.addView(version);
@@ -256,7 +256,7 @@ public class MainActivity extends Activity {
             providerStatusValue.setText(state);
             providerStatusValue.setTextColor(ShizukuAccess.hasPermission() ? mint : 0xFFFFC979);
         } else {
-            providerStatusValue.setText("Root approval checked on connect");
+            providerStatusValue.setText("Not checked • tap Connect");
             providerStatusValue.setTextColor(0xFFFFC979);
         }
         overlayValue.setText(overlayAllowed() ? "Granted" : "Permission required");
@@ -313,7 +313,7 @@ public class MainActivity extends Activity {
         }
 
         io.execute(() -> {
-            RootShell.Result result = RootShell.run("id -u");
+            RootShell.Result result = RootShell.checkRoot();
             runOnUiThread(() -> handleProviderCheck(result, "ROOT", startHud));
         });
     }
@@ -324,15 +324,22 @@ public class MainActivity extends Activity {
             String uid = result.output.trim();
             String detail = provider.equals("SHIZUKU")
                     ? ("0".equals(uid) ? "Shizuku is running with root UID" : "Shizuku is running with ADB / shell UID")
-                    : "0".equals(uid) ? "Root access granted" : "Unexpected UID: " + uid;
-            setStatus(detail, "0".equals(uid) || provider.equals("SHIZUKU") ? mint : 0xFFFFC979);
+                    : "Root access granted • UID 0";
             refreshState(true);
+            providerStatusValue.setText(provider.equals("ROOT")
+                    ? "Granted • UID 0"
+                    : ("0".equals(uid) ? "Connected • UID 0" : "Connected • shell UID"));
+            providerStatusValue.setTextColor(mint);
+            setStatus(detail, "0".equals(uid) || provider.equals("ROOT") || provider.equals("SHIZUKU") ? mint : 0xFFFFC979);
             if (startHud) startHudService();
         } else {
-            String details = result.output.isEmpty() ? "No response from " + provider : result.output;
+            String details = result.diagnostic();
+            if (details.isEmpty()) details = "No response from " + provider;
             new AlertDialog.Builder(this).setTitle(provider + " access unavailable")
-                    .setMessage(details + "\n\nChoose Normal mode, or configure the selected access provider and try again.")
+                    .setMessage(details + "\n\nFor ROOT mode, FpsMonitor must receive UID 0. In SukiSU, allow this app and retry.")
                     .setPositiveButton("OK", null).show();
+            providerStatusValue.setText(provider.equals("ROOT") ? "Unavailable • UID 0 not confirmed" : "Permission / service unavailable");
+            providerStatusValue.setTextColor(0xFFFF9A9A);
             setStatus(provider + " ACCESS FAILED", 0xFFFF9A9A);
         }
     }
