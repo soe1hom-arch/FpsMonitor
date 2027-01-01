@@ -11,7 +11,7 @@ final class TelemetryProvider {
 
     static RootShell.Result collect(Context context, String mode) {
         if (MODE_NORMAL.equals(mode)) return NormalTelemetry.collect(context);
-        if (MODE_ROOT.equals(mode)) return RootShell.run(TelemetryCommand.build(System.nanoTime()));
+        if (MODE_ROOT.equals(mode)) return RootShell.runAsRoot(TelemetryCommand.build(System.nanoTime()));
         if (MODE_SHIZUKU.equals(mode)) return ShizukuAccess.collect();
         return new RootShell.Result(2, "Unknown telemetry access mode");
     }
