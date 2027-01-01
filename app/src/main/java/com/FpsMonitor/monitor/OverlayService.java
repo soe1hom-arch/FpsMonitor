@@ -244,7 +244,7 @@ public class OverlayService extends Service {
         if (panel == null) return;
         if (!result.ok()) {
             fpsValue.setText("N/A");
-            String error = result.output.isEmpty() ? "Telemetry provider unavailable" : result.output;
+            String error = result.diagnostic().isEmpty() ? "Telemetry provider unavailable" : result.diagnostic();
             fpsMeta.setText(error.length() > 58 ? error.substring(0, 55) + "..." : error);
             status.setText("CHECK ACCESS MODE / PERMISSION");
             status.setTextColor(0xFFFFC979);
