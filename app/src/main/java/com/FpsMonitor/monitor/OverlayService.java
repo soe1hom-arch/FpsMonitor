@@ -191,7 +191,7 @@ public class OverlayService extends Service {
         LinearLayout thirdRow = new LinearLayout(this);
         thirdRow.setOrientation(LinearLayout.HORIZONTAL);
         thirdRow.addView(metric("THERMAL", "—", true), new LinearLayout.LayoutParams(0, -2, 1));
-        thirdRow.addView(metric("DISPLAY", "—", false), new LinearLayout.LayoutParams(0, -2, 1));
+        thirdRow.addView(metric("SCREEN Hz", "—", false), new LinearLayout.LayoutParams(0, -2, 1));
         content.addView(thirdRow);
         panel.addView(content);
 
@@ -246,6 +246,14 @@ public class OverlayService extends Service {
             fpsValue.setText("N/A");
             String error = result.diagnostic().isEmpty() ? "Telemetry provider unavailable" : result.diagnostic();
             fpsMeta.setText(error.length() > 58 ? error.substring(0, 55) + "..." : error);
+            // The screen refresh rate is a public Android metric and remains
+            // readable even when a selected Root/Shizuku provider is unavailable.
+            try {
+                JSONObject displayInfo = NormalTelemetry.readDisplayInfo(this);
+                displayValue.setText(safe(displayInfo.opt("refresh_rate_hz"), "—"));
+            } catch (Exception ignored) {
+                displayValue.setText("—");
+            }
             status.setText("CHECK ACCESS MODE / PERMISSION");
             status.setTextColor(0xFFFFC979);
             return;
@@ -272,12 +280,12 @@ public class OverlayService extends Service {
                 fpsMeta.setText(note.length() > 58 ? note.substring(0, 55) + "..." : note);
             }
             cpuValue.setText(suffix(cpu == null ? null : cpu.opt("usage_percent"), "%"));
-            gpuValue.setText(suffix(gpu == null ? null : gpu.opt("utilization"), "%"));
+            gpuValue.setText(percent(gpu == null ? null : gpu.opt("utilization")));
             String used = memory == null ? "—" : safe(memory.opt("used_mb"), "—");
             String total = memory == null ? "—" : safe(memory.opt("total_mb"), "—");
             ramValue.setText(used.equals("—") ? "—" : used + "/" + total + " MB");
             batteryValue.setText(suffix(battery == null ? null : battery.opt("level"), "%"));
-            displayValue.setText(suffix(display == null ? null : display.opt("refresh_rate_hz"), " Hz"));
+            displayValue.setText(safe(display == null ? null : display.opt("refresh_rate_hz"), "—"));
             if (thermal != null && thermal.length() > 0) {
                 JSONObject sensor = thermal.optJSONObject(0);
                 thermalValue.setText(sensor == null ? "—" : safe(sensor.opt("raw"), "—"));
@@ -303,6 +311,13 @@ public class OverlayService extends Service {
     private String suffix(Object value, String suffix) {
         String s = safe(value, "—");
         return "—".equals(s) ? s : s + suffix;
+    }
+
+    private String percent(Object value) {
+        String s = safe(value, "—").trim();
+        if ("—".equals(s)) return s;
+        while (s.endsWith("%")) s = s.substring(0, s.length() - 1).trim();
+        return s.isEmpty() ? "—" : s + "%";
     }
 
     private TextView action(String text) {
