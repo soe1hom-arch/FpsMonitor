@@ -18,7 +18,8 @@ final class TelemetryCommand {
                 MU=null; [ -n "$MT" ] && [ -n "$MA" ] && MU=$((MT-MA))
                 BAT=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null | tr -d '\\r'); [ -n "$BAT" ] || BAT=N/A
                 BTT=$(cat /sys/class/power_supply/battery/temp 2>/dev/null | tr -d '\\r'); [ -n "$BTT" ] || BTT=N/A
-                REF=$(dumpsys display 2>/dev/null | grep -m1 -Eo '[0-9]+([.][0-9]+)? Hz' | head -n1 | tr -dc '0-9.'); [ -n "$REF" ] || REF=N/A
+                # Screen refresh rate is inserted by Android Display API in app process.
+                REF=N/A
                 CPUF=N/A; for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq; do if [ -r "$f" ]; then CPUF=$(cat "$f" 2>/dev/null); break; fi; done
                 GPUF=N/A; for f in /sys/class/devfreq/*/cur_freq /sys/class/kgsl/kgsl-3d0/gpuclk; do if [ -r "$f" ]; then GPUF=$(cat "$f" 2>/dev/null); break; fi; done
                 GPUU=N/A; for f in /sys/class/devfreq/*/gpu_busy_percentage /sys/class/devfreq/*/utilization /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage; do if [ -r "$f" ]; then GPUU=$(cat "$f" 2>/dev/null); break; fi; done
