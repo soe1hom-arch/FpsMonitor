@@ -9,7 +9,7 @@ final class TelemetryCommand {
                 NOW_NS=%d
 
                 json_escape() {
-                    printf '%%s' "$1" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g'
+                    printf '%%s' "$1" | tr -d '\\r\\n' | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g'
                 }
 
                 cpu_sample() {
@@ -24,7 +24,7 @@ final class TelemetryCommand {
                 set -- $(cpu_sample)
                 T1=${1:-0}
                 I1=${2:-0}
-                sleep 0.15
+                sleep 0.12
 
                 set -- $(cpu_sample)
                 T2=${1:-0}
@@ -162,7 +162,7 @@ final class TelemetryCommand {
                         FPS_SOURCE=SurfaceFlinger-TimeStats
                     fi
 
-                    # SurfaceFlinger latency fallback
+                    # SurfaceFlinger latency fallback (tanpa file tmp)
                     if [ "$FPS_SOURCE" = unavailable ]; then
 
                         ALL_LAYERS=$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F "$PKG")
@@ -171,15 +171,14 @@ final class TelemetryCommand {
 
                         OTHER=$(printf '%%s\\n' "$ALL_LAYERS" | grep -Eiv 'SurfaceView|BLAST')
 
-                        TMP="/data/local/tmp/fpsmonitor_layers_$$"
-
-                        {
+                        CANDIDATES=$( {
                             printf '%%s\\n' "$PREFERRED"
                             printf '%%s\\n' "$OTHER"
-                        } | awk 'NF && !seen[$0]++' | head -n 24 > "$TMP"
+                        } | awk 'NF && !seen[$0]++' | head -n 16 )
 
                         BEST=''
                         BESTN=0
+                        ANCHOR_NS="$NOW_NS"
 
                         while IFS= read -r LAYER; do
 
@@ -187,18 +186,16 @@ final class TelemetryCommand {
 
                             RAW=$(dumpsys SurfaceFlinger --latency "$LAYER" 2>/dev/null)
 
-                            MET=$(printf '%%s\\n' "$RAW" | awk -v now="$NOW_NS" '
+                            MET=$(printf '%%s\\n' "$RAW" | awk -v now="$ANCHOR_NS" '
 
-                                NR==1 {
-                                    next
-                                }
+                                NR==1 { next }
 
                                 NF>=3 {
                                     t=$2+0
 
                                     if (t>0 &&
-                                        t<=now+1500000000 &&
-                                        t>=now-2500000000) {
+                                        t<=now+3000000000 &&
+                                        t>=now-5000000000) {
                                         a[++n]=t
                                     }
                                 }
@@ -230,9 +227,9 @@ final class TelemetryCommand {
                                 BESTN=$FN
                             fi
 
-                        done < "$TMP"
-
-                        rm -f "$TMP"
+                        done <<EOF
+$CANDIDATES
+EOF
 
                         if [ -n "$BEST" ]; then
                             set -- $BEST
@@ -263,8 +260,8 @@ final class TelemetryCommand {
                             col>0 &&
                             $col ~ /^[0-9]+$/ &&
                             $col>0 &&
-                            $col<=now+200000000 &&
-                            $col>=now-2500000000 {
+                            $col<=now+2000000000 &&
+                            $col>=now-5000000000 {
                                 a[++n]=$col
                             }
 
@@ -300,8 +297,10 @@ final class TelemetryCommand {
 
                 THERM=''
                 FIRST=1
+                COUNT=0
 
                 for Z in /sys/class/thermal/thermal_zone*; do
+                    [ "$COUNT" -ge 16 ] && break
                     [ -r "$Z/temp" ] || continue
 
                     TY=$(cat "$Z/type" 2>/dev/null)
@@ -311,6 +310,7 @@ final class TelemetryCommand {
 
                     [ "$FIRST" -eq 0 ] && THERM="$THERM,"
                     FIRST=0
+                    COUNT=$((COUNT+1))
 
                     THERM="$THERM{\\"name\\":\\"$(json_escape "${TY:-unknown}")\\",\\"raw\\":\\"$(json_escape "$TV")\\"}"
                 done
