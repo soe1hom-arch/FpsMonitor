@@ -132,7 +132,7 @@ public class OverlayService extends Service {
             Toast.makeText(
                     this,
                     "FpsMonitor overlay could not start: "
-                            • e.getMessage(),
+                            + e.getMessage(),
                     Toast.LENGTH_LONG
             ).show();
 
@@ -167,7 +167,7 @@ public class OverlayService extends Service {
                         1,
                         open,
                         PendingIntent.FLAG_UPDATE_CURRENT
-PendingIntent.FLAG_IMMUTABLE
+                                | PendingIntent.FLAG_IMMUTABLE
                 );
 
         Intent stop = new Intent(
@@ -181,7 +181,7 @@ PendingIntent.FLAG_IMMUTABLE
                         2,
                         stop,
                         PendingIntent.FLAG_UPDATE_CURRENT
-PendingIntent.FLAG_IMMUTABLE
+                                | PendingIntent.FLAG_IMMUTABLE
                 );
 
         Notification.Builder builder =
@@ -353,7 +353,7 @@ PendingIntent.FLAG_IMMUTABLE
                             startX -
                                     (int) (
                                             event.getRawX()
-                                                    • touchX
+                                                    - touchX
                                     )
                     );
 
@@ -362,7 +362,7 @@ PendingIntent.FLAG_IMMUTABLE
                             startY +
                                     (int) (
                                             event.getRawY()
-                                                    • touchY
+                                                    - touchY
                                     )
                     );
 
@@ -486,13 +486,13 @@ PendingIntent.FLAG_IMMUTABLE
                         : WindowManager.LayoutParams.TYPE_PHONE,
 
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
 
                 PixelFormat.TRANSLUCENT
         );
 
-        params.gravity = Gravity.TOP	Gravity.RIGHT;
+        params.gravity = Gravity.TOP | Gravity.RIGHT;
         params.x = dp(14);
         params.y = dp(130);
 
@@ -590,7 +590,7 @@ WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             return;
         }
 
-        if (result == null		!result.ok()) {
+        if (result == null || !result.ok()) {
 
             fpsValue.setText("N/A");
 
@@ -598,7 +598,7 @@ WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     ? "Telemetry provider returned no result"
                     : result.diagnostic();
 
-            if (error == null		error.trim().isEmpty()) {
+            if (error == null || error.trim().isEmpty()) {
                 error = "Telemetry provider unavailable";
             }
 
@@ -770,10 +770,10 @@ WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
 
             String modeText =
                     TelemetryProvider.modeLabel(mode)
-                            • " MODE";
+                            + " MODE";
 
             status.setText(
-                    pkg.isEmpty()		"null".equals(pkg)
+                    pkg.isEmpty() || "null".equals(pkg)
                             ? modeText
                             : pkg + " • " + modeText
             );
@@ -839,7 +839,7 @@ WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
 
     private String shortText(String value) {
 
-        if (value == null		value.trim().isEmpty()) {
+        if (value == null || value.trim().isEmpty()) {
             return "Unknown telemetry error";
         }
 
@@ -855,13 +855,13 @@ WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             String fallback
     ) {
 
-        if (value == null		value == JSONObject.NULL) {
+        if (value == null || value == JSONObject.NULL) {
             return fallback;
         }
 
         String text = String.valueOf(value).trim();
 
-        if (text.isEmpty()		"N/A".equals(text)) {
+        if (text.isEmpty() || "N/A".equals(text)) {
             return fallback;
         }
 
@@ -951,7 +951,7 @@ WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                         getResources()
                                 .getDisplayMetrics()
                                 .density
-                        • 0.5f
+                        + 0.5f
         );
     }
 
