@@ -638,7 +638,6 @@ public class OverlayService extends Service {
 
             JSONArray thermal = root.optJSONArray("thermal");
 
-            // FPS
             if (fps != null && !fps.isNull("value")) {
 
                 double value =
@@ -681,7 +680,6 @@ public class OverlayService extends Service {
                 fpsMeta.setText(shortText(note));
             }
 
-            // CPU
             cpuValue.setText(
                     suffix(
                             cpu == null
@@ -691,7 +689,6 @@ public class OverlayService extends Service {
                     )
             );
 
-            // GPU
             gpuValue.setText(
                     percent(
                             gpu == null
@@ -700,7 +697,6 @@ public class OverlayService extends Service {
                     )
             );
 
-            // RAM
             String used = memory == null
                     ? "—"
                     : safe(memory.opt("used_mb"), "—");
@@ -715,7 +711,6 @@ public class OverlayService extends Service {
                             : used + "/" + total + " MB"
             );
 
-            // Battery
             batteryValue.setText(
                     suffix(
                             battery == null
@@ -725,7 +720,6 @@ public class OverlayService extends Service {
                     )
             );
 
-            // Screen refresh rate
             displayValue.setText(
                     safe(
                             display == null
@@ -735,7 +729,6 @@ public class OverlayService extends Service {
                     )
             );
 
-            // Thermal
             if (thermal != null && thermal.length() > 0) {
 
                 JSONObject sensor =
@@ -755,7 +748,6 @@ public class OverlayService extends Service {
                 thermalValue.setText("—");
             }
 
-            // Provider status
             String pkg = fps == null
                     ? ""
                     : fps.optString("package", "");
@@ -971,6 +963,12 @@ public class OverlayService extends Service {
         panel = null;
 
         worker.shutdownNow();
+
+        String mode = getSharedPreferences("fpsmonitor", MODE_PRIVATE)
+                .getString("access_mode", TelemetryProvider.MODE_NORMAL);
+        if (TelemetryProvider.MODE_SHIZUKU.equals(mode)) {
+            ShizukuAccess.resetConnection();
+        }
 
         stopForeground(true);
 
