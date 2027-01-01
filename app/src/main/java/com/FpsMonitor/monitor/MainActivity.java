@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
         brandText.addView(text("FpsMonitor", 19, white, true));
         brandText.addView(text("PERFORMANCE CONTROL CENTER", 9, muted, true));
         brandRow.addView(brandText, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView version = text("APP ONLY • 1.1.1", 9, mint, true);
+        TextView version = text("APP ONLY • 1.1.2", 9, mint, true);
         version.setPadding(dp(10), dp(8), dp(10), dp(8));
         version.setBackground(round(0x332FE1B4, 30, 1, 0x6645CDAF));
         brandRow.addView(version);
@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         page.addView(sectionTitle("FLOATING HUD FEATURES", "Designed for gameplay"));
         addSpace(page, 10);
         LinearLayout featureCard = cardContainer();
-        featureCard.addView(feature("01", "Live FPS & frame time", "FPS is reported only when the selected provider returns real frame presentation timestamps."));
+        featureCard.addView(feature("01", "Game FPS & screen Hz", "Game FPS uses real frame data when available; the active screen refresh rate is shown in all three access modes."));
         featureCard.addView(feature("02", "CPU, GPU & memory", "Public Android metrics in Normal mode; additional readable system data in Shizuku / Root mode."));
         featureCard.addView(feature("03", "Move, minimize, close", "Drag the glass panel away from controls; collapse it to a compact pill."));
         featureCard.addView(feature("04", "One APK, no module", "The collector runs directly from the app. Root and Shizuku are optional access providers."));
@@ -199,7 +199,7 @@ public class MainActivity extends Activity {
         note.setBackground(round(0xFF111D2B, 18, 1, 0x553D5872));
         note.addView(text("FPS ACCURACY", 10, blue, true));
         addSpace(note, 6);
-        note.addView(text("Normal mode cannot read other apps' live game FPS through public Android APIs. Use Shizuku or Root for best-effort SurfaceFlinger data. Shizuku started with wireless debugging runs as ADB shell and has fewer permissions than Shizuku started with root.", 12, muted, false));
+        note.addView(text("Normal mode can read the active screen refresh rate (Hz), but Android public APIs do not expose another app's rendered game FPS. Use Shizuku or Root for best-effort SurfaceFlinger game-frame data. Screen Hz and game FPS are different measurements.", 12, muted, false));
         page.addView(note);
 
         addSpace(page, 16);
