@@ -15,7 +15,6 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
-import java.util.Locale;
 
 /** Public-API telemetry path. It intentionally does not pretend display Hz is game FPS. */
 final class NormalTelemetry {
@@ -73,11 +72,7 @@ final class NormalTelemetry {
                     : batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
             put(battery, "temperature_raw", batteryTemp == Integer.MIN_VALUE ? "N/A" : String.valueOf(batteryTemp));
 
-            DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-            Display defaultDisplay = displayManager == null ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
-            float refreshRate = defaultDisplay == null ? 0f : defaultDisplay.getRefreshRate();
-            put(display, "refresh_rate_hz", refreshRate > 0
-                    ? String.format(Locale.US, "%.1f", refreshRate) : "N/A");
+            display = readDisplayInfo(context);
 
             put(gpu, "utilization", "N/A");
             put(gpu, "frequency", "N/A");
@@ -86,7 +81,7 @@ final class NormalTelemetry {
             put(fps, "frame_time_ms", JSONObject.NULL);
             put(fps, "package", JSONObject.NULL);
             put(fps, "source", "normal-api");
-            put(fps, "note", "Android public APIs do not expose live FPS for other apps or games");
+            put(fps, "note", "Normal mode shows screen Hz; game FPS needs ROOT or Shizuku.");
 
             // The public thermal API reports a severity level, not a raw sensor temperature.
             // Keep this array empty rather than presenting a severity code as degrees.
@@ -102,6 +97,50 @@ final class NormalTelemetry {
         } catch (Exception e) {
             return new RootShell.Result(1, "Normal telemetry failed: " + e.getMessage());
         }
+    }
+
+    /**
+     * Reads the active default-display mode using public Android APIs.
+     * This is the display refresh rate in Hz, NOT the rendered FPS of another app.
+     * It is safe to use in Normal, Shizuku and Root modes.
+     */
+    static JSONObject readDisplayInfo(Context context) throws JSONException {
+        JSONObject displayInfo = new JSONObject();
+        DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        Display defaultDisplay = displayManager == null
+                ? null : displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+
+        float refreshRate = 0f;
+        int modeId = -1;
+        int width = 0;
+        int height = 0;
+
+        if (defaultDisplay != null) {
+            Display.Mode activeMode = defaultDisplay.getMode();
+            if (activeMode != null) {
+                refreshRate = activeMode.getRefreshRate();
+                modeId = activeMode.getModeId();
+                width = activeMode.getPhysicalWidth();
+                height = activeMode.getPhysicalHeight();
+            }
+            if (!(refreshRate > 0f)) {
+                refreshRate = defaultDisplay.getRefreshRate();
+            }
+        }
+
+        Object refreshValue = refreshRate > 0f && !Float.isNaN(refreshRate)
+                && !Float.isInfinite(refreshRate)
+                ? Double.valueOf(Math.round(refreshRate * 10.0) / 10.0)
+                : JSONObject.NULL;
+
+        put(displayInfo, "refresh_rate_hz", refreshValue);
+        put(displayInfo, "screen_refresh_rate_hz", refreshValue);
+        put(displayInfo, "mode_id", modeId >= 0 ? modeId : JSONObject.NULL);
+        put(displayInfo, "width_px", width > 0 ? width : JSONObject.NULL);
+        put(displayInfo, "height_px", height > 0 ? height : JSONObject.NULL);
+        put(displayInfo, "refresh_rate_source", "Android Display API (active Display.Mode)");
+        put(displayInfo, "refresh_rate_note", "Display refresh rate in Hz; not game-rendered FPS");
+        return displayInfo;
     }
 
     private static long[] readCpuCounters() {
