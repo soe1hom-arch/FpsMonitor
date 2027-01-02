@@ -55,6 +55,10 @@ final class ShizukuAccess {
         return transact(ShellUserService.TRANSACTION_COLLECT);
     }
 
+    static RootShell.Result prepareFrameStats() {
+        return transact(ShellUserService.TRANSACTION_INIT_FRAME_STATS);
+    }
+
     static void resetConnection() {
         ServiceConnection currentConn;
         Shizuku.UserServiceArgs currentArgs;
@@ -119,7 +123,7 @@ final class ShizukuAccess {
                 args = new Shizuku.UserServiceArgs(
                         new ComponentName("com.FpsMonitor", ShellUserService.class.getName()))
                         .tag("fpsmonitor-telemetry")
-                        .version(2)
+                        .version(3)
                         .daemon(false)
                         .processNameSuffix("fpsmonitor_shell");
                 connection = new ServiceConnection() {
