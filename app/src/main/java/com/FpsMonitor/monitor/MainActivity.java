@@ -135,6 +135,20 @@ public class MainActivity extends Activity {
         hero.addView(chips);
         page.addView(hero);
 
+        addSpace(page, 14);
+        LinearLayout navigation = row();
+        TextView settingsNav = actionButton("HUD SETTINGS", surface2, mint);
+        settingsNav.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        TextView developerNav = actionButton("DEVELOPER", surface2, white);
+        developerNav.setOnClickListener(v -> startActivity(new Intent(this, DeveloperActivity.class)));
+        LinearLayout.LayoutParams navLp = new LinearLayout.LayoutParams(0, dp(50), 1);
+        navLp.rightMargin = dp(5);
+        navigation.addView(settingsNav, navLp);
+        LinearLayout.LayoutParams navLp2 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        navLp2.leftMargin = dp(5);
+        navigation.addView(developerNav, navLp2);
+        page.addView(navigation);
+
         addSpace(page, 18);
         page.addView(sectionTitle("ACCESS MODE", "Choose how FpsMonitor reads system telemetry"));
         addSpace(page, 10);
