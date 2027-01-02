@@ -55,6 +55,21 @@ final class TelemetryProvider {
             JSONObject root = new JSONObject(raw);
             JSONObject displayInfo = NormalTelemetry.readDisplayInfo(context);
             if (displayInfo != null) {
+                JSONObject shellDisplay = root.optJSONObject("display");
+                if (shellDisplay != null) {
+                    java.util.Iterator<String> keys = shellDisplay.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        Object current = displayInfo.opt(key);
+                        Object incoming = shellDisplay.opt(key);
+                        boolean emptyCurrent = current == null || current == JSONObject.NULL
+                                || "N/A".equals(String.valueOf(current))
+                                || (key.endsWith("_source") && String.valueOf(current).startsWith("unavailable"));
+                        if (!displayInfo.has(key) || emptyCurrent) {
+                            displayInfo.put(key, incoming);
+                        }
+                    }
+                }
                 root.put("display", displayInfo);
             }
             return new RootShell.Result(result.code, root.toString());
