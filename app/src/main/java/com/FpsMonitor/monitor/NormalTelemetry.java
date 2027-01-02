@@ -83,9 +83,6 @@ final class NormalTelemetry {
             put(fps, "source", "normal-api");
             put(fps, "note", "Normal mode shows screen Hz; game FPS needs ROOT or Shizuku.");
 
-            // The public thermal API reports a severity level, not a raw sensor temperature.
-            // Keep this array empty rather than presenting a severity code as degrees.
-
             put(root, "cpu", cpu);
             put(root, "gpu", gpu);
             put(root, "memory", memory);
@@ -99,11 +96,6 @@ final class NormalTelemetry {
         }
     }
 
-    /**
-     * Reads the active default-display mode using public Android APIs.
-     * This is the display refresh rate in Hz, NOT the rendered FPS of another app.
-     * It is safe to use in Normal, Shizuku and Root modes.
-     */
     static JSONObject readDisplayInfo(Context context) throws JSONException {
         JSONObject displayInfo = new JSONObject();
         DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
@@ -149,8 +141,13 @@ final class NormalTelemetry {
             if (line == null || !line.startsWith("cpu ")) return null;
             String[] values = line.trim().split("\\s+");
             long total = 0;
-            for (int i = 1; i < values.length; i++) total += Long.parseLong(values[i]);
-            long idle = Long.parseLong(values[4]) + (values.length > 5 ? Long.parseLong(values[5]) : 0);
+            // values[0]="cpu", [1]=user..[8]=steal, [9]=guest, [10]=guest_nice
+            // user includes guest, nice includes guest_nice — do not double-count.
+            for (int i = 1; i < values.length && i <= 8; i++) {
+                total += Long.parseLong(values[i]);
+            }
+            long idle = Long.parseLong(values[4]);
+            if (values.length > 5) idle += Long.parseLong(values[5]);
             return new long[]{total, idle};
         } catch (Exception ignored) { return null; }
     }
