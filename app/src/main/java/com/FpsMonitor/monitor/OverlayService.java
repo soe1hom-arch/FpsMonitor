@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class OverlayService extends Service {
 
     public static final String ACTION_STOP = "com.FpsMonitor.action.STOP_OVERLAY";
+    public static final String ACTION_REFRESH_SETTINGS = "com.FpsMonitor.action.REFRESH_SETTINGS";
     private static final String TAG = "FpsMonitor";
     private static final int NOTIFICATION_ID = 7301;
     private static final String CHANNEL_ID = "FpsMonitor_overlay";
@@ -52,6 +53,7 @@ public class OverlayService extends Service {
 
     private TextView fpsValue, fpsMeta, cpuValue, gpuValue, ramValue;
     private TextView batteryValue, thermalValue, displayValue, status;
+    private TextView cpuFreqValue, gpuFreqValue, gpuVendorValue, displayFpsValue, coresValue;
 
     private boolean compact = false;
 
@@ -135,6 +137,9 @@ public class OverlayService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (intent != null && ACTION_REFRESH_SETTINGS.equals(intent.getAction())) {
+            applyHudPreferences();
         }
         return START_STICKY;
     }
@@ -265,6 +270,7 @@ public class OverlayService extends Service {
         fpsMeta.setGravity(Gravity.CENTER);
         hero.addView(fpsMeta);
 
+        hero.setTag("hud_fps");
         panel.addView(hero);
 
         content = new LinearLayout(this);
@@ -288,7 +294,42 @@ public class OverlayService extends Service {
         r3.addView(metric("SCREEN Hz", "—"), new LinearLayout.LayoutParams(0, -2, 1));
         content.addView(r3);
 
+        LinearLayout r4 = new LinearLayout(this);
+        r4.setOrientation(LinearLayout.HORIZONTAL);
+        r4.addView(metric("CPU FREQ", "—"), new LinearLayout.LayoutParams(0, -2, 1));
+        r4.addView(metric("GPU CLOCK", "—"), new LinearLayout.LayoutParams(0, -2, 1));
+        content.addView(r4);
+
+        LinearLayout r5 = new LinearLayout(this);
+        r5.setOrientation(LinearLayout.HORIZONTAL);
+        r5.addView(metric("GPU TYPE", "—"), new LinearLayout.LayoutParams(0, -2, 1));
+        r5.addView(metric("DISPLAY FPS", "—"), new LinearLayout.LayoutParams(0, -2, 1));
+        content.addView(r5);
+
+        LinearLayout r6 = new LinearLayout(this);
+        r6.setOrientation(LinearLayout.HORIZONTAL);
+        r6.addView(metric("CPU CORES", "—"), new LinearLayout.LayoutParams(1, -2, 1));
+        content.addView(r6);
+
         panel.addView(content);
+
+        // A small resize grip lets the player widen/narrow the HUD without opening the app.
+        TextView resize = label("↘  RESIZE", 8, 0xFF9DB2C8, true);
+        resize.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        resize.setPadding(0, dp(5), dp(2), 0);
+        panel.addView(resize);
+        resize.setOnTouchListener(new View.OnTouchListener() {
+            private float downX; private int startWidth;
+            public boolean onTouch(View v, MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) { downX=e.getRawX(); startWidth=params.width; return true; }
+                if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                    int width=Math.max(dp(180),Math.min(dp(400),startWidth+(int)(downX-e.getRawX())));
+                    params.width=width; getSharedPreferences("fpsmonitor",MODE_PRIVATE).edit().putInt("hud_width",Math.round(width/getResources().getDisplayMetrics().density)).apply();
+                    try { windowManager.updateViewLayout(panel,params); } catch(Exception ignored){} return true;
+                }
+                return e.getAction()==MotionEvent.ACTION_UP;
+            }
+        });
 
         status = label("CONNECTING TO TELEMETRY PROVIDER", 8, 0xFF9DB2C8, false);
         status.setGravity(Gravity.CENTER);
@@ -296,7 +337,7 @@ public class OverlayService extends Service {
         panel.addView(status);
 
         params = new WindowManager.LayoutParams(
-                dp(252),
+                dp(getSharedPreferences("fpsmonitor", MODE_PRIVATE).getInt("hud_width", 252)),
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 Build.VERSION.SDK_INT >= 26
                         ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -311,6 +352,23 @@ public class OverlayService extends Service {
         params.y = dp(130);
 
         windowManager.addView(panel, params);
+        applyHudPreferences();
+    }
+
+    private void applyHudPreferences() {
+        if (panel == null || params == null) return;
+        android.content.SharedPreferences p=getSharedPreferences("fpsmonitor",MODE_PRIVATE);
+        params.width=dp(compact ? 168 : p.getInt("hud_width",252));
+        View fps=panel.findViewWithTag("hud_fps"); if(fps!=null) fps.setVisibility(p.getBoolean("hud_fps",true)?View.VISIBLE:View.GONE);
+        for(int i=0;i<content.getChildCount();i++){
+            View row=content.getChildAt(i); if(row instanceof LinearLayout){
+                LinearLayout r=(LinearLayout)row; int visible=0;
+                for(int j=0;j<r.getChildCount();j++){View cell=r.getChildAt(j);Object tag=cell.getTag();boolean show=tag==null||p.getBoolean(String.valueOf(tag),true);cell.setVisibility(show?View.VISIBLE:View.GONE);if(show)visible++;}
+                r.setVisibility(visible==0?View.GONE:View.VISIBLE);
+            }
+        }
+        if(status!=null) status.setVisibility(p.getBoolean("hud_status",false)&&!compact?View.VISIBLE:View.GONE);
+        try{windowManager.updateViewLayout(panel,params);}catch(Exception ignored){}
     }
 
     private LinearLayout metric(String name, String value) {
@@ -330,12 +388,17 @@ public class OverlayService extends Service {
         cell.addView(valueView);
 
         switch (name) {
-            case "CPU": cpuValue = valueView; break;
-            case "GPU": gpuValue = valueView; break;
-            case "RAM": ramValue = valueView; break;
-            case "BATTERY": batteryValue = valueView; break;
-            case "THERMAL": thermalValue = valueView; break;
-            case "SCREEN Hz": displayValue = valueView; break;
+            case "CPU": cpuValue = valueView; cell.setTag("hud_cpu"); break;
+            case "GPU": gpuValue = valueView; cell.setTag("hud_gpu"); break;
+            case "RAM": ramValue = valueView; cell.setTag("hud_ram"); break;
+            case "BATTERY": batteryValue = valueView; cell.setTag("hud_battery"); break;
+            case "THERMAL": thermalValue = valueView; cell.setTag("hud_thermal"); break;
+            case "SCREEN Hz": displayValue = valueView; cell.setTag("hud_hz"); break;
+            case "CPU FREQ": cpuFreqValue = valueView; cell.setTag("hud_cpu_freq"); break;
+            case "GPU CLOCK": gpuFreqValue = valueView; cell.setTag("hud_gpu_freq"); break;
+            case "GPU TYPE": gpuVendorValue = valueView; cell.setTag("hud_gpu_vendor"); break;
+            case "DISPLAY FPS": displayFpsValue = valueView; cell.setTag("hud_display_fps"); break;
+            case "CPU CORES": coresValue = valueView; valueView.setTextSize(10); cell.setTag("hud_cores"); break;
         }
         return cell;
     }
@@ -344,12 +407,7 @@ public class OverlayService extends Service {
         compact = !compact;
         content.setVisibility(compact ? View.GONE : View.VISIBLE);
         if (status != null) status.setVisibility(compact ? View.GONE : View.VISIBLE);
-        params.width = dp(compact ? 168 : 252);
-        try {
-            if (windowManager != null && panel != null) {
-                windowManager.updateViewLayout(panel, params);
-            }
-        } catch (Exception ignored) { }
+        applyHudPreferences();
     }
 
     private void applyTelemetry(RootShell.Result result) {
@@ -396,6 +454,11 @@ public class OverlayService extends Service {
 
             cpuValue.setText(suffix(cpu == null ? null : cpu.opt("usage_percent"), "%"));
             gpuValue.setText(percent(gpu == null ? null : gpu.opt("utilization")));
+            cpuFreqValue.setText(formatCpuFrequency(cpu == null ? null : cpu.opt("frequency_khz")));
+            gpuFreqValue.setText(formatGpuFrequency(gpu == null ? null : gpu.opt("frequency")));
+            gpuVendorValue.setText(safe(gpu == null ? null : gpu.opt("vendor"), "—"));
+            displayFpsValue.setText(formatFps(display == null ? null : display.opt("measured_fps")));
+            coresValue.setText(formatCoreUsage(cpu == null ? null : cpu.optJSONArray("cores")));
 
             String used = memory == null ? "—" : safe(memory.opt("used_mb"), "—");
             String total = memory == null ? "—" : safe(memory.opt("total_mb"), "—");
@@ -406,7 +469,13 @@ public class OverlayService extends Service {
 
             if (thermal != null && thermal.length() > 0) {
                 JSONObject sensor = thermal.optJSONObject(0);
-                thermalValue.setText(sensor == null ? "—" : safe(sensor.opt("raw"), "—"));
+                if (sensor == null) {
+                    thermalValue.setText("—");
+                } else {
+                    String tempC = safe(sensor.opt("temp_c"), "—");
+                    thermalValue.setText("—".equals(tempC) ? safe(sensor.opt("raw"), "—")
+                            : tempC + " °C");
+                }
             } else {
                 thermalValue.setText("—");
             }
@@ -438,6 +507,50 @@ public class OverlayService extends Service {
             Log.e(TAG, "Unable to read display refresh rate", e);
             if (displayValue != null) displayValue.setText("—");
         }
+    }
+
+    private String formatCpuFrequency(Object value) {
+        String raw = safe(value, "—");
+        if ("—".equals(raw)) return raw;
+        try {
+            double mhz = Double.parseDouble(raw) / 1000.0;
+            return mhz >= 1000 ? String.format(Locale.US, "%.2f GHz", mhz / 1000.0)
+                    : String.format(Locale.US, "%.0f MHz", mhz);
+        } catch (NumberFormatException ignored) { return "—"; }
+    }
+
+    private String formatGpuFrequency(Object value) {
+        String raw = safe(value, "—");
+        if ("—".equals(raw)) return raw;
+        try {
+            double number = Double.parseDouble(raw);
+            double mhz = number >= 1000000 ? number / 1000000.0
+                    : number >= 1000 ? number / 1000.0 : number;
+            return mhz >= 1000 ? String.format(Locale.US, "%.2f GHz", mhz / 1000.0)
+                    : String.format(Locale.US, "%.0f MHz", mhz);
+        } catch (NumberFormatException ignored) { return "—"; }
+    }
+
+    private String formatFps(Object value) {
+        String raw = safe(value, "—");
+        if ("—".equals(raw)) return raw;
+        try { return String.format(Locale.US, "%.1f", Double.parseDouble(raw)); }
+        catch (NumberFormatException ignored) { return "—"; }
+    }
+
+    private String formatCoreUsage(JSONArray cores) {
+        if (cores == null || cores.length() == 0) return "—";
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < cores.length(); i++) {
+            JSONObject core = cores.optJSONObject(i);
+            if (core == null || core.isNull("usage_percent")) continue;
+            String id = core.optString("id", "cpu" + i).replace("cpu", "");
+            if (result.length() > 0) result.append("  ");
+            result.append(id).append(':').append(core.optInt("usage_percent", 0)).append('%');
+        }
+        if (result.length() == 0) return "Sampling…";
+        String text = result.toString();
+        return text.length() > 64 ? text.substring(0, 61) + "…" : text;
     }
 
     private String shortText(String value) {
