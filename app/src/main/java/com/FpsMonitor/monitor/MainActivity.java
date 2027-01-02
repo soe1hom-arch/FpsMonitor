@@ -346,8 +346,13 @@ public class MainActivity extends Activity {
 
     private void startHudService() {
         Intent service = new Intent(this, OverlayService.class);
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service); else startService(service);
-        setStatus("FLOATING HUD STARTED • " + TelemetryProvider.modeLabel(selectedMode()), mint);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+            else startService(service);
+            setStatus("FLOATING HUD STARTED • " + TelemetryProvider.modeLabel(selectedMode()), mint);
+        } catch (Exception e) {
+            setStatus("FAILED TO START HUD: " + e.getMessage(), 0xFFFF9A9A);
+        }
     }
 
     private void stopOverlay() {
