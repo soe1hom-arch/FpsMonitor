@@ -33,6 +33,8 @@ public class MainActivity extends Activity {
     private TextView normalModeButton, shizukuModeButton, rootModeButton;
     private boolean startAfterPermission = false;
     private boolean startAfterShizukuPermission = false;
+    // FIX: cache status root supaya tidak hilang saat onResume/refresh
+    private Boolean lastRootGranted = null;
 
     private final int bg = Color.rgb(8, 15, 27);
     private final int surface = Color.rgb(17, 28, 44);
@@ -181,7 +183,11 @@ public class MainActivity extends Activity {
         page.addView(actions);
         addSpace(page, 10);
         TextView refresh = actionButton("REFRESH STATUS", surface2, white);
-        refresh.setOnClickListener(v -> refreshState(false));
+        refresh.setOnClickListener(v -> {
+            // FIX: manual refresh → cek ulang status root
+            lastRootGranted = null;
+            refreshState(false);
+        });
         page.addView(refresh, matchWrap());
 
         addSpace(page, 20);
@@ -217,6 +223,8 @@ public class MainActivity extends Activity {
     }
 
     private void selectMode(String mode) {
+        // FIX: reset cached root status saat user pilih mode
+        lastRootGranted = null;
         getSharedPreferences("fpsmonitor", MODE_PRIVATE).edit().putString("access_mode", mode).apply();
         updateModeButtons();
         refreshState(true);
@@ -250,14 +258,30 @@ public class MainActivity extends Activity {
             providerStatusValue.setText("Android public APIs ready");
             providerStatusValue.setTextColor(mint);
         } else if (TelemetryProvider.MODE_SHIZUKU.equals(mode)) {
-            String state = !ShizukuAccess.isRunning() ? "Shizuku not running"
-                    : ShizukuAccess.hasPermission() ? "Permission granted"
-                    : "Permission required";
-            providerStatusValue.setText(state);
-            providerStatusValue.setTextColor(ShizukuAccess.hasPermission() ? mint : 0xFFFFC979);
+            boolean running = ShizukuAccess.isRunning();
+            boolean permitted = running && ShizukuAccess.hasPermission();
+            if (permitted) {
+                providerStatusValue.setText("Permission granted");
+                providerStatusValue.setTextColor(mint);
+            } else if (!running) {
+                providerStatusValue.setText("Shizuku not running");
+                providerStatusValue.setTextColor(0xFFFFC979);
+            } else {
+                providerStatusValue.setText("Permission required");
+                providerStatusValue.setTextColor(0xFFFFC979);
+            }
         } else {
-            providerStatusValue.setText("Not checked • tap Connect");
-            providerStatusValue.setTextColor(0xFFFFC979);
+            // FIX: ROOT mode — preserve last known state, jangan reset ke "Not checked"
+            if (lastRootGranted == null) {
+                providerStatusValue.setText("Not checked • tap Connect");
+                providerStatusValue.setTextColor(0xFFFFC979);
+            } else if (lastRootGranted) {
+                providerStatusValue.setText("Granted • UID 0");
+                providerStatusValue.setTextColor(mint);
+            } else {
+                providerStatusValue.setText("Not granted • tap Connect");
+                providerStatusValue.setTextColor(0xFFFFC979);
+            }
         }
         overlayValue.setText(overlayAllowed() ? "Granted" : "Permission required");
         overlayValue.setTextColor(overlayAllowed() ? mint : 0xFFFFC979);
@@ -331,6 +355,8 @@ public class MainActivity extends Activity {
                     : ("0".equals(uid) ? "Connected • UID 0" : "Connected • shell UID"));
             providerStatusValue.setTextColor(mint);
             setStatus(detail, "0".equals(uid) || provider.equals("ROOT") || provider.equals("SHIZUKU") ? mint : 0xFFFFC979);
+            // FIX: cache root status
+            if (provider.equals("ROOT")) lastRootGranted = Boolean.TRUE;
             if (startHud) startHudService();
         } else {
             String details = result.diagnostic();
@@ -341,6 +367,8 @@ public class MainActivity extends Activity {
             providerStatusValue.setText(provider.equals("ROOT") ? "Unavailable • UID 0 not confirmed" : "Permission / service unavailable");
             providerStatusValue.setTextColor(0xFFFF9A9A);
             setStatus(provider + " ACCESS FAILED", 0xFFFF9A9A);
+            // FIX: cache root status
+            if (provider.equals("ROOT")) lastRootGranted = Boolean.FALSE;
         }
     }
 
