@@ -11,6 +11,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -20,6 +22,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import rikka.shizuku.Shizuku;
+import org.json.JSONObject;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,6 +36,27 @@ public class MainActivity extends Activity {
     private TextView normalModeButton, shizukuModeButton, rootModeButton;
     private boolean startAfterPermission = false;
     private boolean startAfterShizukuPermission = false;
+    private TextView dashFps, dashCpu, dashGpu, dashRam, dashHz, dashThermal;
+    private final Handler dashboardHandler = new Handler(Looper.getMainLooper());
+    private boolean dashboardPolling;
+    private boolean dashboardRequestPending;
+    private final Runnable dashboardTicker = new Runnable() {
+        @Override public void run() {
+            if (!dashboardPolling || isFinishing()) return;
+            if (!dashboardRequestPending) {
+                dashboardRequestPending = true;
+                String mode = selectedMode();
+                io.execute(() -> {
+                    RootShell.Result result = TelemetryProvider.collect(MainActivity.this, mode);
+                    runOnUiThread(() -> {
+                        dashboardRequestPending = false;
+                        if (dashboardPolling && !isFinishing()) applyDashboardTelemetry(result);
+                    });
+                });
+            }
+            dashboardHandler.postDelayed(this, 3000);
+        }
+    };
     // FIX: cache status root supaya tidak hilang saat onResume/refresh
     private Boolean lastRootGranted = null;
 
@@ -89,6 +113,12 @@ public class MainActivity extends Activity {
             activateSelectedMode(true);
         }
         refreshState(true);
+        startDashboardPolling();
+    }
+
+    @Override protected void onPause() {
+        stopDashboardPolling();
+        super.onPause();
     }
 
     private void buildUi() {
@@ -135,6 +165,9 @@ public class MainActivity extends Activity {
         hero.addView(chips);
         page.addView(hero);
 
+        addSpace(page, 16);
+        addDashboardSection(page);
+
         addSpace(page, 14);
         LinearLayout navigation = row();
         TextView settingsNav = actionButton("HUD SETTINGS", surface2, mint);
@@ -148,6 +181,24 @@ public class MainActivity extends Activity {
         navLp2.leftMargin = dp(5);
         navigation.addView(developerNav, navLp2);
         page.addView(navigation);
+
+        addSpace(page, 16);
+        page.addView(sectionTitle("DEVICE OVERVIEW", "Open detailed telemetry pages"));
+        addSpace(page, 9);
+        LinearLayout detailRow1 = row();
+        detailRow1.addView(detailButton("FPS", "Game frame rate and display timing", "fps"), weightedHalf());
+        detailRow1.addView(detailButton("CPU", "Load, per-core frequency and governor", "cpu"), weightedHalf());
+        page.addView(detailRow1);
+        addSpace(page, 8);
+        LinearLayout detailRow2 = row();
+        detailRow2.addView(detailButton("GPU", "GPU vendor, utilization and clocks", "gpu"), weightedHalf());
+        detailRow2.addView(detailButton("THERMAL", "Available device temperature zones", "thermal"), weightedHalf());
+        page.addView(detailRow2);
+        addSpace(page, 8);
+        LinearLayout detailRow3 = row();
+        detailRow3.addView(detailButton("BATTERY", "Battery level and temperature", "battery"), weightedHalf());
+        detailRow3.addView(detailButton("MEMORY", "RAM usage and availability", "memory"), weightedHalf());
+        page.addView(detailRow3);
 
         addSpace(page, 18);
         page.addView(sectionTitle("ACCESS MODE", "Choose how FpsMonitor reads system telemetry"));
@@ -210,7 +261,7 @@ public class MainActivity extends Activity {
         LinearLayout featureCard = cardContainer();
         featureCard.addView(feature("01", "Game FPS & screen Hz", "Game FPS uses real frame data when available; the active screen refresh rate is shown in all three access modes."));
         featureCard.addView(feature("02", "CPU, GPU & memory", "Public Android metrics in Normal mode; additional readable system data in Shizuku / Root mode."));
-        featureCard.addView(feature("03", "Move, minimize, close", "Drag the glass panel away from controls; collapse it to a compact pill."));
+        featureCard.addView(feature("03", "Move and resize freely", "Save its position, adjust width and height, hide individual metrics, and scroll the overlay details."));
         featureCard.addView(feature("04", "One APK, no module", "The collector runs directly from the app. Root and Shizuku are optional access providers."));
         page.addView(featureCard);
 
@@ -227,6 +278,139 @@ public class MainActivity extends Activity {
         statusText.setGravity(Gravity.CENTER);
         page.addView(statusText);
         updateModeButtons();
+    }
+
+
+    private void addDashboardSection(LinearLayout page) {
+        page.addView(sectionTitle("LIVE DASHBOARD", "A quick view of the current device and game session"));
+        addSpace(page, 9);
+        LinearLayout card = cardContainer();
+        LinearLayout first = row();
+        first.addView(dashboardTile("GAME FPS", "N/A", "fps"), weightedHalf());
+        first.addView(dashboardTile("CPU LOAD", "—", "cpu"), weightedHalf());
+        card.addView(first);
+        addSpace(card, 7);
+        LinearLayout second = row();
+        second.addView(dashboardTile("GPU LOAD", "—", "gpu"), weightedHalf());
+        second.addView(dashboardTile("RAM USED", "—", "ram"), weightedHalf());
+        card.addView(second);
+        addSpace(card, 7);
+        LinearLayout third = row();
+        third.addView(dashboardTile("SCREEN Hz", "—", "hz"), weightedHalf());
+        third.addView(dashboardTile("THERMAL", "—", "thermal"), weightedHalf());
+        card.addView(third);
+        page.addView(card);
+        addSpace(page, 5);
+        page.addView(text("FPS is shown only when frame-presentation data is available. Screen refresh rate is reported separately.", 10, muted, false));
+    }
+
+    private LinearLayout dashboardTile(String title, String initial, String key) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(11), dp(10), dp(8), dp(10));
+        tile.setBackground(round(0x5524374D, 13, 1, 0x223F6680));
+        TextView name = text(title, 8, muted, true);
+        TextView value = text(initial, 20, white, true);
+        tile.addView(name);
+        tile.addView(value);
+        switch (key) {
+            case "fps": dashFps = value; break;
+            case "cpu": dashCpu = value; break;
+            case "gpu": dashGpu = value; break;
+            case "ram": dashRam = value; break;
+            case "hz": dashHz = value; break;
+            case "thermal": dashThermal = value; break;
+        }
+        return tile;
+    }
+
+    private LinearLayout detailButton(String title, String description, String category) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(11), dp(12), dp(11));
+        box.setBackground(round(surface2, 14, 1, 0x334C657C));
+        box.addView(text(title, 11, mint, true));
+        box.addView(text(description, 9, muted, false));
+        box.setClickable(true);
+        box.setFocusable(true);
+        box.setOnClickListener(v -> {
+            Intent intent = new Intent(this, TelemetryActivity.class);
+            intent.putExtra(TelemetryActivity.EXTRA_CATEGORY, category);
+            startActivity(intent);
+        });
+        box.setMinimumHeight(dp(60));
+        return box;
+    }
+
+    private LinearLayout.LayoutParams weightedHalf() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.rightMargin = dp(4);
+        lp.leftMargin = dp(4);
+        return lp;
+    }
+
+    private void startDashboardPolling() {
+        if (dashboardPolling) return;
+        dashboardPolling = true;
+        dashboardHandler.removeCallbacks(dashboardTicker);
+        dashboardHandler.post(dashboardTicker);
+    }
+
+    private void stopDashboardPolling() {
+        dashboardPolling = false;
+        dashboardHandler.removeCallbacks(dashboardTicker);
+    }
+
+    private void applyDashboardTelemetry(RootShell.Result result) {
+        if (result == null || !result.ok()) {
+            if (dashFps != null) dashFps.setText("N/A");
+            if (dashCpu != null) dashCpu.setText("—");
+            if (dashGpu != null) dashGpu.setText("—");
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject(result.output);
+            JSONObject fps = root.optJSONObject("fps");
+            JSONObject cpu = root.optJSONObject("cpu");
+            JSONObject gpu = root.optJSONObject("gpu");
+            JSONObject memory = root.optJSONObject("memory");
+            JSONObject display = root.optJSONObject("display");
+            org.json.JSONArray thermal = root.optJSONArray("thermal");
+            setDashboard(dashFps, fps == null || fps.isNull("value") ? "N/A"
+                    : String.format(java.util.Locale.US, "%.1f", fps.optDouble("value", 0)));
+            setDashboard(dashCpu, displayValue(cpu == null ? null : cpu.opt("usage_percent"), "%"));
+            setDashboard(dashGpu, displayValue(gpu == null ? null : gpu.opt("utilization"), "%"));
+            String used = displayValue(memory == null ? null : memory.opt("used_mb"), "");
+            setDashboard(dashRam, "—".equals(used) ? "—" : used + " MB");
+            setDashboard(dashHz, displayValue(display == null ? null : display.opt("refresh_rate_hz"), " Hz"));
+            String temperature = "—";
+            if (thermal != null) {
+                for (int i = 0; i < thermal.length(); i++) {
+                    JSONObject item = thermal.optJSONObject(i);
+                    if (item == null) continue;
+                    String name = item.optString("name", "").toLowerCase(java.util.Locale.ROOT);
+                    if (name.contains("soc") || name.contains("cpu") || name.contains("gpu")) {
+                        Object value = item.opt("temp_c");
+                        if (value != null && value != JSONObject.NULL) temperature = String.valueOf(value) + " °C";
+                        break;
+                    }
+                }
+            }
+            setDashboard(dashThermal, temperature);
+        } catch (Exception e) {
+            setDashboard(dashFps, "N/A");
+        }
+    }
+
+    private String displayValue(Object value, String suffix) {
+        if (value == null || value == JSONObject.NULL) return "—";
+        String raw = String.valueOf(value);
+        if (raw.isEmpty() || "N/A".equalsIgnoreCase(raw)) return "—";
+        return raw + suffix;
+    }
+
+    private void setDashboard(TextView view, String value) {
+        if (view != null) view.setText(value);
     }
 
     private TextView modeButton(String label, String mode) {
