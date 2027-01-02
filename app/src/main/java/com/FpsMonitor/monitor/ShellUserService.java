@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 public final class ShellUserService extends Binder {
     static final int TRANSACTION_CHECK_UID = IBinder.FIRST_CALL_TRANSACTION;
     static final int TRANSACTION_COLLECT = IBinder.FIRST_CALL_TRANSACTION + 1;
+    static final int TRANSACTION_INIT_FRAME_STATS = IBinder.FIRST_CALL_TRANSACTION + 2;
     static final String DESCRIPTOR = "com.FpsMonitor.monitor.ShellUserService";
 
     public ShellUserService() {
@@ -21,11 +22,17 @@ public final class ShellUserService extends Binder {
 
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
-        if (code == TRANSACTION_CHECK_UID || code == TRANSACTION_COLLECT) {
+        if (code == TRANSACTION_CHECK_UID || code == TRANSACTION_COLLECT
+                || code == TRANSACTION_INIT_FRAME_STATS) {
             data.enforceInterface(DESCRIPTOR);
-            String command = code == TRANSACTION_CHECK_UID
-                    ? "id -u"
-                    : TelemetryCommand.build(System.nanoTime());
+            String command;
+            if (code == TRANSACTION_CHECK_UID) {
+                command = "id -u";
+            } else if (code == TRANSACTION_INIT_FRAME_STATS) {
+                command = "dumpsys SurfaceFlinger --timestats -clear -enable";
+            } else {
+                command = TelemetryCommand.build(System.nanoTime());
+            }
             Execution result = execute(command);
             reply.writeNoException();
             reply.writeInt(result.code);
