@@ -207,27 +207,27 @@ final class TelemetryCommand {
                 done
 
                 detect_pkg() {
-                    L=$(dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity')
+                    L=$(dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity|ResumedActivity')
                     if [ -n "$L" ]; then
-                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*[ ]u[0-9]+ ([A-Za-z0-9_.]+)\\/.*/\\1/p' | head -n1)
+                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*u[0-9]+[[:space:]]+([A-Za-z0-9_$.]+)\\/.*/\\1/p' | head -n1)
                         if [ -n "$P" ]; then printf '%%s' "$P"; return 0; fi
                     fi
 
                     L=$(dumpsys activity top 2>/dev/null | grep -m1 'ACTIVITY ')
                     if [ -n "$L" ]; then
-                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*ACTIVITY ([A-Za-z0-9_.]+)\\/.*/\\1/p' | head -n1)
+                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*ACTIVITY[[:space:]]+([A-Za-z0-9_$.]+)\\/.*/\\1/p' | head -n1)
                         if [ -n "$P" ]; then printf '%%s' "$P"; return 0; fi
                     fi
 
                     L=$(dumpsys window windows 2>/dev/null | grep -m1 'mCurrentFocus')
                     if [ -n "$L" ]; then
-                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*[ ]([A-Za-z0-9_.]+)\\/[A-Za-z0-9_.$]+.*/\\1/p' | head -n1)
+                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*u[0-9]+[[:space:]]+([A-Za-z0-9_$.]+)\\/.*/\\1/p' | head -n1)
                         if [ -n "$P" ]; then printf '%%s' "$P"; return 0; fi
                     fi
 
                     L=$(dumpsys window windows 2>/dev/null | grep -m1 'mFocusedApp')
                     if [ -n "$L" ]; then
-                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*[ ]u[0-9]+ ([A-Za-z0-9_.]+)\\/.*/\\1/p' | head -n1)
+                        P=$(printf '%%s\\n' "$L" | sed -nE 's/.*u[0-9]+[[:space:]]+([A-Za-z0-9_$.]+)\\/.*/\\1/p' | head -n1)
                         if [ -n "$P" ]; then printf '%%s' "$P"; return 0; fi
                     fi
 
@@ -240,7 +240,6 @@ final class TelemetryCommand {
                 FPS_SOURCE=unavailable
 
                 if [ -n "$PKG" ]; then
-                    dumpsys SurfaceFlinger --timestats -enable >/dev/null 2>&1
                     TS_DUMP=$(dumpsys SurfaceFlinger --timestats -dump 2>/dev/null)
 
                     TS_MET=$(printf '%%s\\n' "$TS_DUMP" | awk -v pkg="$PKG" '
@@ -249,10 +248,28 @@ final class TelemetryCommand {
                                 if (frames + 0 > best_frames) { best_fps = avg + 0; best_frames = frames + 0 }
                             }
                         }
-                        /^layerName = / { flush_layer(); layer=$0; sub(/^layerName = /, "", layer); pname=""; frames=0; avg=0; next }
-                        /^packageName = / { pname=$0; sub(/^packageName = /, "", pname); next }
-                        /^totalFrames = / { frames=$0; sub(/^totalFrames = /, "", frames); next }
-                        /^averageFPS = / { avg=$0; sub(/^averageFPS = /, "", avg); next }
+                        /^layerName[[:space:]]*=/ {
+                            flush_layer()
+                            layer=$0
+                            sub(/^[^=]*=[[:space:]]*/, "", layer)
+                            pname=""; frames=0; avg=0
+                            next
+                        }
+                        /^packageName[[:space:]]*=/ {
+                            pname=$0
+                            sub(/^[^=]*=[[:space:]]*/, "", pname)
+                            next
+                        }
+                        /^totalFrames[[:space:]]*=/ {
+                            frames=$0
+                            sub(/^[^=]*=[[:space:]]*/, "", frames)
+                            next
+                        }
+                        /^averageFPS[[:space:]]*=/ {
+                            avg=$0
+                            sub(/^[^=]*=[[:space:]]*/, "", avg)
+                            next
+                        }
                         END { flush_layer(); if (best_fps > 0) printf "%%.2f %%d\\n", best_fps, best_frames }
                     ')
 
