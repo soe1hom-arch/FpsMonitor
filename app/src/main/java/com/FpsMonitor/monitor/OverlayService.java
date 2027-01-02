@@ -76,6 +76,13 @@ public class OverlayService extends Service {
                         }
                     } catch (Throwable t) {
                         Log.e(TAG, "Telemetry worker failed", t);
+                        // FIX: set error Result supaya error ASLI terlihat di overlay,
+                        // bukan "Telemetry provider returned no result"
+                        String detail = t.getClass().getSimpleName();
+                        if (t.getMessage() != null && !t.getMessage().isEmpty()) {
+                            detail += ": " + t.getMessage();
+                        }
+                        result = new RootShell.Result(1, "Worker exception: " + detail);
                     } finally {
                         final RootShell.Result finalResult = result;
                         main.post(() -> {
