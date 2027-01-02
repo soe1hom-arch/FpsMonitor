@@ -70,8 +70,7 @@ final class ShizukuAccess {
         if (currentConn != null && currentArgs != null) {
             try {
                 Shizuku.unbindUserService(currentArgs, currentConn, true);
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { }
         }
     }
 
@@ -142,7 +141,7 @@ final class ShizukuAccess {
             }
         }
 
-        boolean connected = latch.await(8, TimeUnit.SECONDS);
+        boolean connected = latch.await(15, TimeUnit.SECONDS);
         current = remote;
         if (current != null && current.pingBinder()) {
             synchronized (LOCK) {
