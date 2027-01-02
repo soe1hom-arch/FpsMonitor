@@ -33,15 +33,11 @@ final class TelemetryProvider {
             return new RootShell.Result(2, "Unknown telemetry access mode: " + mode);
         }
 
-        // Read screen refresh rate with the public Android API for every mode.
-        // Do not parse a random "xx Hz" token from dumpsys display.
         return attachDisplayInfo(context, result);
     }
 
     private static String normalizeMode(String mode) {
-        if (mode == null) {
-            return MODE_NORMAL;
-        }
+        if (mode == null) return MODE_NORMAL;
         String trimmed = mode.trim().toLowerCase(Locale.ROOT);
         if (MODE_ROOT.equals(trimmed) || MODE_SHIZUKU.equals(trimmed) || MODE_NORMAL.equals(trimmed)) {
             return trimmed;
@@ -50,14 +46,10 @@ final class TelemetryProvider {
     }
 
     private static RootShell.Result attachDisplayInfo(Context context, RootShell.Result result) {
-        if (result == null || !result.ok() || context == null) {
-            return result;
-        }
+        if (result == null || !result.ok() || context == null) return result;
 
         String raw = result.output == null ? "" : result.output.trim();
-        if (raw.isEmpty()) {
-            return result;
-        }
+        if (raw.isEmpty()) return result;
 
         try {
             JSONObject root = new JSONObject(raw);
@@ -68,7 +60,6 @@ final class TelemetryProvider {
             return new RootShell.Result(result.code, root.toString());
         } catch (Exception e) {
             Log.w(TAG, "Failed to attach display info; keeping raw telemetry output", e);
-            // Do not discard otherwise valid CPU/GPU/FPS telemetry if display metadata fails.
             return result;
         }
     }
