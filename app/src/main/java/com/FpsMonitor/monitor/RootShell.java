@@ -38,10 +38,6 @@ final class RootShell {
 
     private RootShell() { }
 
-    /**
-     * Verify actual privilege, not merely that the su process could be started.
-     * A successful shell command with UID 2000 (or another non-zero UID) is not root.
-     */
     static Result checkRoot() {
         Result result = run("id -u");
         if (!result.ok()) return result;
@@ -56,7 +52,6 @@ final class RootShell {
         return new Result(77, detail);
     }
 
-    /** Runs the collector only after verifying that this exact su shell has UID 0. */
     static Result runAsRoot(String command) {
         String guardedCommand = "ROOT_UID=$(id -u 2>/dev/null) || exit 126\n"
                 + "if [ \"$ROOT_UID\" != \"0\" ]; then "
@@ -85,7 +80,6 @@ final class RootShell {
             stdoutThread.start();
             stderrThread.start();
 
-            // A first-time SukiSU approval dialog may remain open until the user responds.
             long timeoutSeconds = "id -u".equals(command.trim()) ? 60 : 20;
             if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 process.destroy();
@@ -122,9 +116,7 @@ final class RootShell {
                         if (target.length() < MAX_OUTPUT_CHARS) target.append(line).append('\n');
                     }
                 }
-            } catch (IOException ignored) {
-                // The process result and remaining captured output are still reported to the caller.
-            }
+            } catch (IOException ignored) { }
         }, name);
         thread.setDaemon(true);
         return thread;
