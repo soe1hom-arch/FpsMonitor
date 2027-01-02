@@ -15,23 +15,28 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/** User-controlled floating performance HUD. */
 public class OverlayService extends Service {
 
     public static final String ACTION_STOP = "com.FpsMonitor.action.STOP_OVERLAY";
@@ -43,104 +48,86 @@ public class OverlayService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean pollInFlight = new AtomicBoolean(false);
-    private volatile boolean destroyed = false;
+    private volatile boolean destroyed;
 
     private WindowManager windowManager;
     private WindowManager.LayoutParams params;
-
     private LinearLayout panel;
     private LinearLayout content;
+    private ScrollView contentScroll;
+    private LinearLayout fpsHero;
+    private TextView fpsValue, fpsMeta, status;
+    private boolean compact;
 
-    private TextView fpsValue, fpsMeta, cpuValue, gpuValue, ramValue;
-    private TextView batteryValue, thermalValue, displayValue, status;
-    private TextView cpuFreqValue, gpuFreqValue, gpuVendorValue, displayFpsValue, coresValue;
-
-    private boolean compact = false;
+    private final Map<String, TextView> values = new HashMap<>();
+    private final Map<String, View> cells = new HashMap<>();
 
     private final Runnable ticker = new Runnable() {
-        @Override
-        public void run() {
+        @Override public void run() {
             if (destroyed || panel == null || worker.isShutdown()) return;
-
             if (!pollInFlight.compareAndSet(false, true)) {
-                main.postDelayed(ticker, 700);
+                main.postDelayed(this, 700);
                 return;
             }
-
             try {
                 worker.execute(() -> {
-                    RootShell.Result result = null;
+                    RootShell.Result result;
                     try {
-                        if (!destroyed) {
-                            String mode = getSharedPreferences("fpsmonitor", MODE_PRIVATE)
-                                    .getString("access_mode", TelemetryProvider.MODE_NORMAL);
-                            result = TelemetryProvider.collect(OverlayService.this, mode);
-                        }
-                    } catch (Throwable t) {
-                        Log.e(TAG, "Telemetry worker failed", t);
-                        // FIX: set error Result supaya error ASLI terlihat di overlay,
-                        // bukan "Telemetry provider returned no result"
-                        String detail = t.getClass().getSimpleName();
-                        if (t.getMessage() != null && !t.getMessage().isEmpty()) {
-                            detail += ": " + t.getMessage();
-                        }
-                        result = new RootShell.Result(1, "Worker exception: " + detail);
-                    } finally {
-                        final RootShell.Result finalResult = result;
-                        main.post(() -> {
-                            pollInFlight.set(false);
-                            if (destroyed || panel == null) return;
-                            applyTelemetry(finalResult);
-                            main.postDelayed(ticker, 1400);
-                        });
+                        String mode = getSharedPreferences("fpsmonitor", MODE_PRIVATE)
+                                .getString("access_mode", TelemetryProvider.MODE_NORMAL);
+                        result = TelemetryProvider.collect(OverlayService.this, mode);
+                    } catch (Throwable error) {
+                        Log.e(TAG, "Telemetry worker failed", error);
+                        result = new RootShell.Result(1, "Worker error: " + error.getClass().getSimpleName()
+                                + (error.getMessage() == null ? "" : ": " + error.getMessage()));
                     }
+                    RootShell.Result finalResult = result;
+                    main.post(() -> {
+                        pollInFlight.set(false);
+                        if (destroyed || panel == null) return;
+                        applyTelemetry(finalResult);
+                        main.postDelayed(ticker, 1500);
+                    });
                 });
-            } catch (Throwable t) {
+            } catch (Throwable error) {
                 pollInFlight.set(false);
-                Log.e(TAG, "Failed to schedule telemetry worker", t);
-                if (!destroyed) main.postDelayed(ticker, 1400);
+                Log.e(TAG, "Unable to schedule telemetry", error);
+                if (!destroyed) main.postDelayed(this, 1500);
             }
         }
     };
 
-    @Override
-    public void onCreate() {
+    @Override public void onCreate() {
         super.onCreate();
         destroyed = false;
-
+        TelemetryProvider.resetFrameStatsSession();
         try {
             createNotificationChannel();
             startAsForeground();
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to start foreground service", e);
-            Toast.makeText(this, "FpsMonitor could not start foreground service: "
-                    + e.getMessage(), Toast.LENGTH_LONG).show();
+        } catch (Exception error) {
+            Log.e(TAG, "Foreground service startup failed", error);
+            Toast.makeText(this, "FpsMonitor could not start: " + error.getMessage(), Toast.LENGTH_LONG).show();
             stopSelf();
             return;
         }
 
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-
         try {
             createOverlay();
             main.post(ticker);
-        } catch (Exception e) {
-            Log.e(TAG, "Overlay initialization failed", e);
-            Toast.makeText(this, "FpsMonitor overlay could not start: "
-                    + e.getMessage(), Toast.LENGTH_LONG).show();
+        } catch (Exception error) {
+            Log.e(TAG, "Overlay initialization failed", error);
+            Toast.makeText(this, "Floating HUD could not start: " + error.getMessage(), Toast.LENGTH_LONG).show();
             stopSelf();
         }
     }
 
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (intent != null && ACTION_REFRESH_SETTINGS.equals(intent.getAction())) {
-            applyHudPreferences();
-        }
+        if (intent != null && ACTION_REFRESH_SETTINGS.equals(intent.getAction())) applyHudPreferences();
         return START_STICKY;
     }
 
@@ -148,51 +135,42 @@ public class OverlayService extends Service {
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent openPi = PendingIntent.getActivity(this, 1, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
         Intent stop = new Intent(this, OverlayService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 2, stop,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
+        Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_menu_info_details)
                 .setContentTitle("FpsMonitor is active")
                 .setContentText("Floating performance HUD is running")
                 .setContentIntent(openPi)
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
-                .addAction(new Notification.Action.Builder(
-                        android.R.drawable.ic_media_pause, "Stop HUD", stopPi).build());
-
-        Notification notification = builder.build();
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_pause, "Stop HUD", stopPi).build())
+                .build();
 
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
     }
 
     private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID, "FpsMonitor Floating HUD",
-                    NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription(
-                    "Persistent notification while the floating performance HUD is active");
-            channel.setShowBadge(false);
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null) manager.createNotificationChannel(channel);
-        }
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
+                "FpsMonitor Floating HUD", NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("Persistent notification while the floating performance HUD is active");
+        channel.setShowBadge(false);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.createNotificationChannel(channel);
     }
 
     private void createOverlay() {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(12), dp(10), dp(12), dp(11));
-
-        GradientDrawable glass = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
+        panel.setPadding(dp(11), dp(9), dp(11), dp(9));
+        GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xF2182A3B, 0xF20B1422});
         glass.setCornerRadius(dp(19));
         glass.setStroke(dp(1), 0xAA62DDBD);
@@ -202,234 +180,230 @@ public class OverlayService extends Service {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-
         TextView brand = label("FpsMonitor", 10, 0xFF6CE7C3, true);
         brand.setLetterSpacing(0.12f);
         header.addView(brand, new LinearLayout.LayoutParams(0, dp(28), 1));
-
         TextView minimize = action("−");
         minimize.setOnClickListener(v -> toggleCompact());
         header.addView(minimize, new LinearLayout.LayoutParams(dp(27), dp(27)));
-
         TextView close = action("×");
         close.setOnClickListener(v -> stopSelf());
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(27), dp(27));
         closeLp.leftMargin = dp(5);
         header.addView(close, closeLp);
-
-        header.setOnTouchListener(new View.OnTouchListener() {
-            private int startX, startY;
-            private float touchX, touchY;
-            private boolean dragging;
-
-            @Override
-            public boolean onTouch(View view, MotionEvent event) {
-                switch (event.getAction()) {
-                    case MotionEvent.ACTION_DOWN:
-                        startX = params.x;
-                        startY = params.y;
-                        touchX = event.getRawX();
-                        touchY = event.getRawY();
-                        dragging = false;
-                        return true;
-                    case MotionEvent.ACTION_MOVE: {
-                        float dx = event.getRawX() - touchX;
-                        float dy = event.getRawY() - touchY;
-                        if (Math.abs(dx) > dp(3) || Math.abs(dy) > dp(3)) dragging = true;
-                        params.x = Math.max(0, startX - (int) dx);
-                        params.y = Math.max(0, startY + (int) dy);
-                        try {
-                            if (windowManager != null && panel != null) {
-                                windowManager.updateViewLayout(panel, params);
-                            }
-                        } catch (Exception ignored) { }
-                        return true;
-                    }
-                    case MotionEvent.ACTION_UP:
-                        return dragging;
-                }
-                return false;
-            }
-        });
-
+        installDragGesture(header);
         panel.addView(header);
 
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setPadding(dp(2), dp(9), dp(2), dp(8));
-
-        fpsValue = label("--", 30, Color.WHITE, true);
+        fpsHero = new LinearLayout(this);
+        fpsHero.setOrientation(LinearLayout.VERTICAL);
+        fpsHero.setPadding(dp(2), dp(8), dp(2), dp(7));
+        fpsValue = label("--", 29, Color.WHITE, true);
         fpsValue.setGravity(Gravity.CENTER);
-        hero.addView(fpsValue);
-
-        TextView fpsLabel = label("FPS", 9, 0xFF6CE7C3, true);
+        fpsHero.addView(fpsValue);
+        TextView fpsLabel = label("GAME FPS", 9, 0xFF6CE7C3, true);
         fpsLabel.setGravity(Gravity.CENTER);
-        hero.addView(fpsLabel);
-
-        fpsMeta = label("Waiting for frame data…", 9, 0xFF9DB2C8, false);
+        fpsHero.addView(fpsLabel);
+        fpsMeta = label("Waiting for frame data…", 8, 0xFF9DB2C8, false);
         fpsMeta.setGravity(Gravity.CENTER);
-        hero.addView(fpsMeta);
+        fpsHero.addView(fpsMeta);
+        fpsHero.setTag("hud_fps");
+        panel.addView(fpsHero);
 
-        hero.setTag("hud_fps");
-        panel.addView(hero);
-
+        contentScroll = new ScrollView(this);
+        contentScroll.setFillViewport(false);
+        contentScroll.setVerticalScrollBarEnabled(false);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-
-        LinearLayout r1 = new LinearLayout(this);
-        r1.setOrientation(LinearLayout.HORIZONTAL);
-        r1.addView(metric("CPU", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        r1.addView(metric("GPU", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        content.addView(r1);
-
-        LinearLayout r2 = new LinearLayout(this);
-        r2.setOrientation(LinearLayout.HORIZONTAL);
-        r2.addView(metric("RAM", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        r2.addView(metric("BATTERY", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        content.addView(r2);
-
-        LinearLayout r3 = new LinearLayout(this);
-        r3.setOrientation(LinearLayout.HORIZONTAL);
-        r3.addView(metric("THERMAL", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        r3.addView(metric("SCREEN Hz", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        content.addView(r3);
-
-        LinearLayout r4 = new LinearLayout(this);
-        r4.setOrientation(LinearLayout.HORIZONTAL);
-        r4.addView(metric("CPU FREQ", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        r4.addView(metric("GPU CLOCK", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        content.addView(r4);
-
-        LinearLayout r5 = new LinearLayout(this);
-        r5.setOrientation(LinearLayout.HORIZONTAL);
-        r5.addView(metric("GPU TYPE", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        r5.addView(metric("DISPLAY FPS", "—"), new LinearLayout.LayoutParams(0, -2, 1));
-        content.addView(r5);
-
-        LinearLayout r6 = new LinearLayout(this);
-        r6.setOrientation(LinearLayout.HORIZONTAL);
-        r6.addView(metric("CPU CORES", "—"), new LinearLayout.LayoutParams(1, -2, 1));
-        content.addView(r6);
-
-        panel.addView(content);
-
-        // A small resize grip lets the player widen/narrow the HUD without opening the app.
-        TextView resize = label("↘  RESIZE", 8, 0xFF9DB2C8, true);
-        resize.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        resize.setPadding(0, dp(5), dp(2), 0);
-        panel.addView(resize);
-        resize.setOnTouchListener(new View.OnTouchListener() {
-            private float downX; private int startWidth;
-            public boolean onTouch(View v, MotionEvent e) {
-                if (e.getAction() == MotionEvent.ACTION_DOWN) { downX=e.getRawX(); startWidth=params.width; return true; }
-                if (e.getAction() == MotionEvent.ACTION_MOVE) {
-                    int width=Math.max(dp(180),Math.min(dp(400),startWidth+(int)(downX-e.getRawX())));
-                    params.width=width; getSharedPreferences("fpsmonitor",MODE_PRIVATE).edit().putInt("hud_width",Math.round(width/getResources().getDisplayMetrics().density)).apply();
-                    try { windowManager.updateViewLayout(panel,params); } catch(Exception ignored){} return true;
-                }
-                return e.getAction()==MotionEvent.ACTION_UP;
-            }
-        });
+        addMetricRow("hud_cpu", "CPU", "hud_gpu", "GPU");
+        addMetricRow("hud_ram", "RAM", "hud_battery", "BATTERY");
+        addMetricRow("hud_thermal", "THERMAL", "hud_hz", "SCREEN Hz");
+        addMetricRow("hud_cpu_freq", "CPU FREQ", "hud_gpu_freq", "GPU CLOCK");
+        addMetricRow("hud_gpu_vendor", "GPU TYPE", "hud_display_fps", "DISPLAY FPS");
+        addMetricRow("hud_cores", "CPU CORES", "hud_refresh_note", "FRAME TIME");
+        contentScroll.addView(content);
+        panel.addView(contentScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         status = label("CONNECTING TO TELEMETRY PROVIDER", 8, 0xFF9DB2C8, false);
         status.setGravity(Gravity.CENTER);
-        status.setPadding(0, dp(8), 0, 0);
+        status.setPadding(0, dp(6), 0, dp(4));
         panel.addView(status);
 
-        params = new WindowManager.LayoutParams(
-                dp(getSharedPreferences("fpsmonitor", MODE_PRIVATE).getInt("hud_width", 252)),
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                Build.VERSION.SDK_INT >= 26
-                        ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        TextView resize = label("↘  DRAG TO RESIZE", 8, 0xFF9DB2C8, true);
+        resize.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        resize.setPadding(0, dp(6), dp(2), dp(2));
+        panel.addView(resize);
+        installResizeGesture(resize);
+
+        android.content.SharedPreferences prefs = getSharedPreferences("fpsmonitor", MODE_PRIVATE);
+        int width = clamp(prefs.getInt("hud_width", 252), 160, 480);
+        int height = clamp(prefs.getInt("hud_height", 390), 180, 680);
+        params = new WindowManager.LayoutParams(dp(width), dp(height),
+                Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                         : WindowManager.LayoutParams.TYPE_PHONE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-
-        params.gravity = Gravity.TOP | Gravity.RIGHT;
-        params.x = dp(14);
-        params.y = dp(130);
-
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.x = Math.max(0, dp(prefs.getInt("hud_x", 14)));
+        params.y = Math.max(0, dp(prefs.getInt("hud_y", 130)));
+        clampWindowPosition();
         windowManager.addView(panel, params);
         applyHudPreferences();
     }
 
-    private void applyHudPreferences() {
-        if (panel == null || params == null) return;
-        android.content.SharedPreferences p=getSharedPreferences("fpsmonitor",MODE_PRIVATE);
-        params.width=dp(compact ? 168 : p.getInt("hud_width",252));
-        View fps=panel.findViewWithTag("hud_fps"); if(fps!=null) fps.setVisibility(p.getBoolean("hud_fps",true)?View.VISIBLE:View.GONE);
-        for(int i=0;i<content.getChildCount();i++){
-            View row=content.getChildAt(i); if(row instanceof LinearLayout){
-                LinearLayout r=(LinearLayout)row; int visible=0;
-                for(int j=0;j<r.getChildCount();j++){View cell=r.getChildAt(j);Object tag=cell.getTag();boolean show=tag==null||p.getBoolean(String.valueOf(tag),true);cell.setVisibility(show?View.VISIBLE:View.GONE);if(show)visible++;}
-                r.setVisibility(visible==0?View.GONE:View.VISIBLE);
-            }
-        }
-        if(status!=null) status.setVisibility(p.getBoolean("hud_status",false)&&!compact?View.VISIBLE:View.GONE);
-        try{windowManager.updateViewLayout(panel,params);}catch(Exception ignored){}
+    private void addMetricRow(String keyA, String titleA, String keyB, String titleB) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+        rowLp.topMargin = dp(4);
+        LinearLayout cellA = metric(keyA, titleA);
+        LinearLayout cellB = metric(keyB, titleB);
+        LinearLayout.LayoutParams a = new LinearLayout.LayoutParams(0, -2, 1);
+        a.rightMargin = dp(3);
+        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(0, -2, 1);
+        b.leftMargin = dp(3);
+        row.addView(cellA, a);
+        row.addView(cellB, b);
+        content.addView(row, rowLp);
+        row.setTag("hud_row");
     }
 
-    private LinearLayout metric(String name, String value) {
+    private LinearLayout metric(String key, String title) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setPadding(dp(9), dp(8), dp(6), dp(8));
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x5524374D);
-        bg.setCornerRadius(dp(10));
-        cell.setBackground(bg);
-
-        TextView title = label(name, 8, 0xFF9DB2C8, true);
-        cell.addView(title);
-
-        TextView valueView = label(value, 13, Color.WHITE, true);
-        cell.addView(valueView);
-
-        switch (name) {
-            case "CPU": cpuValue = valueView; cell.setTag("hud_cpu"); break;
-            case "GPU": gpuValue = valueView; cell.setTag("hud_gpu"); break;
-            case "RAM": ramValue = valueView; cell.setTag("hud_ram"); break;
-            case "BATTERY": batteryValue = valueView; cell.setTag("hud_battery"); break;
-            case "THERMAL": thermalValue = valueView; cell.setTag("hud_thermal"); break;
-            case "SCREEN Hz": displayValue = valueView; cell.setTag("hud_hz"); break;
-            case "CPU FREQ": cpuFreqValue = valueView; cell.setTag("hud_cpu_freq"); break;
-            case "GPU CLOCK": gpuFreqValue = valueView; cell.setTag("hud_gpu_freq"); break;
-            case "GPU TYPE": gpuVendorValue = valueView; cell.setTag("hud_gpu_vendor"); break;
-            case "DISPLAY FPS": displayFpsValue = valueView; cell.setTag("hud_display_fps"); break;
-            case "CPU CORES": coresValue = valueView; valueView.setTextSize(10); cell.setTag("hud_cores"); break;
-        }
+        cell.setPadding(dp(8), dp(7), dp(6), dp(7));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0x5524374D);
+        background.setCornerRadius(dp(10));
+        cell.setBackground(background);
+        TextView name = label(title, 8, 0xFF9DB2C8, true);
+        cell.addView(name);
+        TextView value = label("—", 12, Color.WHITE, true);
+        value.setMaxLines(2);
+        cell.addView(value);
+        cell.setTag(key);
+        cells.put(key, cell);
+        values.put(key, value);
         return cell;
+    }
+
+    private void installDragGesture(View dragHandle) {
+        dragHandle.setOnTouchListener(new View.OnTouchListener() {
+            private int startX, startY;
+            private float downX, downY;
+            private boolean moved;
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startX = params.x; startY = params.y;
+                        downX = event.getRawX(); downY = event.getRawY(); moved = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int dx = Math.round(event.getRawX() - downX);
+                        int dy = Math.round(event.getRawY() - downY);
+                        moved |= Math.abs(dx) > dp(3) || Math.abs(dy) > dp(3);
+                        params.x = startX + dx; params.y = startY + dy;
+                        clampWindowPosition();
+                        updateWindow();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        savePosition();
+                        return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void installResizeGesture(View resizeHandle) {
+        resizeHandle.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+            private int startWidth, startHeight;
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getRawX(); downY = event.getRawY();
+                        startWidth = params.width; startHeight = params.height;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int maxWidth = Math.max(dp(160), screenWidthPx() - params.x - dp(8));
+                        int maxHeight = Math.max(dp(180), screenHeightPx() - params.y - dp(8));
+                        params.width = clamp(startWidth + Math.round(event.getRawX() - downX), dp(160), Math.min(dp(480), maxWidth));
+                        params.height = clamp(startHeight + Math.round(event.getRawY() - downY), dp(180), Math.min(dp(680), maxHeight));
+                        updateWindow();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        saveSize();
+                        return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void applyHudPreferences() {
+        if (panel == null || params == null) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("fpsmonitor", MODE_PRIVATE);
+        if (!compact) {
+            params.width = dp(clamp(prefs.getInt("hud_width", 252), 160, 480));
+            params.height = dp(clamp(prefs.getInt("hud_height", 390), 180, 680));
+        } else {
+            params.width = dp(164);
+            params.height = dp(58);
+        }
+        for (Map.Entry<String, View> entry : cells.entrySet()) {
+            boolean visible = prefs.getBoolean(entry.getKey(), defaultMetricVisible(entry.getKey()));
+            entry.getValue().setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+        for (int i = 0; i < content.getChildCount(); i++) {
+            View child = content.getChildAt(i);
+            if (!(child instanceof LinearLayout)) continue;
+            LinearLayout row = (LinearLayout) child;
+            boolean any = false;
+            for (int j = 0; j < row.getChildCount(); j++) {
+                if (row.getChildAt(j).getVisibility() == View.VISIBLE) any = true;
+            }
+            row.setVisibility(any ? View.VISIBLE : View.GONE);
+        }
+        fpsHero.setVisibility(prefs.getBoolean("hud_fps", true) ? View.VISIBLE : View.GONE);
+        contentScroll.setVisibility(compact ? View.GONE : View.VISIBLE);
+        status.setVisibility(!compact && prefs.getBoolean("hud_status", false) ? View.VISIBLE : View.GONE);
+        int opacity = clamp(prefs.getInt("hud_opacity", 100), 65, 100);
+        panel.setAlpha(opacity / 100f);
+        if (compact) {
+            fpsHero.setVisibility(prefs.getBoolean("hud_fps", true) ? View.VISIBLE : View.GONE);
+            if (!prefs.getBoolean("hud_fps", true)) fpsValue.setText("FpsMonitor");
+        }
+        clampWindowPosition();
+        updateWindow();
+    }
+
+    private boolean defaultMetricVisible(String key) {
+        return "hud_cpu".equals(key) || "hud_gpu".equals(key) || "hud_ram".equals(key)
+                || "hud_battery".equals(key) || "hud_hz".equals(key);
     }
 
     private void toggleCompact() {
         compact = !compact;
-        content.setVisibility(compact ? View.GONE : View.VISIBLE);
-        if (status != null) status.setVisibility(compact ? View.GONE : View.VISIBLE);
         applyHudPreferences();
     }
 
     private void applyTelemetry(RootShell.Result result) {
         if (panel == null || destroyed) return;
-
         if (result == null || !result.ok()) {
             fpsValue.setText("N/A");
-            String error = result == null
-                    ? "Telemetry provider returned no result"
-                    : result.diagnostic();
-            if (error == null || error.trim().isEmpty()) error = "Telemetry provider unavailable";
-            fpsMeta.setText(shortText(error));
-            updateScreenRefreshRate();
+            fpsMeta.setText(shortText(result == null ? "No telemetry response" : result.diagnostic()));
             status.setText("CHECK ACCESS MODE / PERMISSION");
             status.setTextColor(0xFFFFC979);
             return;
         }
-
         try {
             String raw = result.output == null ? "" : result.output.trim();
             if (raw.isEmpty()) throw new IllegalArgumentException("Telemetry output is empty");
-
             JSONObject root = new JSONObject(raw);
             JSONObject fps = root.optJSONObject("fps");
             JSONObject cpu = root.optJSONObject("cpu");
@@ -441,72 +415,66 @@ public class OverlayService extends Service {
 
             if (fps != null && !fps.isNull("value")) {
                 double value = fps.optDouble("value", -1);
-                fpsValue.setText(value >= 0 ? String.format(Locale.US, "%.1f", value) : "--");
-                String source = fps.optString("source", "measured");
-                String note = fps.optString("note", "Frame presentation data");
-                fpsMeta.setText(shortText(note + " • " + source));
+                fpsValue.setText(value > 0 ? String.format(Locale.US, "%.1f", value) : "N/A");
+                fpsMeta.setText(shortText(fps.optString("note", "SurfaceFlinger frame data")
+                        + " • " + fps.optString("source", "unknown")));
             } else {
                 fpsValue.setText("N/A");
-                String note = fps == null ? "FPS source unavailable"
-                        : fps.optString("note", "FPS source unavailable");
-                fpsMeta.setText(shortText(note));
+                fpsMeta.setText(shortText(fps == null ? "Game frame data unavailable"
+                        : fps.optString("note", "Game frame data unavailable")));
             }
 
-            cpuValue.setText(suffix(cpu == null ? null : cpu.opt("usage_percent"), "%"));
-            gpuValue.setText(percent(gpu == null ? null : gpu.opt("utilization")));
-            cpuFreqValue.setText(formatCpuFrequency(cpu == null ? null : cpu.opt("frequency_khz")));
-            gpuFreqValue.setText(formatGpuFrequency(gpu == null ? null : gpu.opt("frequency")));
-            gpuVendorValue.setText(safe(gpu == null ? null : gpu.opt("vendor"), "—"));
-            displayFpsValue.setText(formatFps(display == null ? null : display.opt("measured_fps")));
-            coresValue.setText(formatCoreUsage(cpu == null ? null : cpu.optJSONArray("cores")));
+            setValue("hud_cpu", suffix(cpu == null ? null : cpu.opt("usage_percent"), "%"));
+            setValue("hud_gpu", percent(gpu == null ? null : gpu.opt("utilization")));
+            String used = safe(memory == null ? null : memory.opt("used_mb"), "—");
+            String total = safe(memory == null ? null : memory.opt("total_mb"), "—");
+            setValue("hud_ram", "—".equals(used) ? "—" : used + "/" + total + " MB");
+            setValue("hud_battery", suffix(battery == null ? null : battery.opt("level"), "%"));
+            setValue("hud_hz", suffix(display == null ? null : display.opt("refresh_rate_hz"), " Hz"));
+            setValue("hud_cpu_freq", formatCpuFrequency(cpu == null ? null : cpu.opt("frequency_khz")));
+            setValue("hud_gpu_freq", formatGpuFrequency(gpu == null ? null : gpu.opt("frequency")));
+            setValue("hud_gpu_vendor", safe(gpu == null ? null : gpu.opt("vendor"), "—"));
+            setValue("hud_display_fps", formatFps(display == null ? null : display.opt("measured_fps")));
+            setValue("hud_cores", formatCoreUsage(cpu == null ? null : cpu.optJSONArray("cores")));
+            setValue("hud_refresh_note", safe(fps == null ? null : fps.opt("frame_time_ms"), "—") + " ms");
 
-            String used = memory == null ? "—" : safe(memory.opt("used_mb"), "—");
-            String total = memory == null ? "—" : safe(memory.opt("total_mb"), "—");
-            ramValue.setText(used.equals("—") ? "—" : used + "/" + total + " MB");
-
-            batteryValue.setText(suffix(battery == null ? null : battery.opt("level"), "%"));
-            displayValue.setText(safe(display == null ? null : display.opt("refresh_rate_hz"), "—"));
-
-            if (thermal != null && thermal.length() > 0) {
-                JSONObject sensor = thermal.optJSONObject(0);
-                if (sensor == null) {
-                    thermalValue.setText("—");
-                } else {
-                    String tempC = safe(sensor.opt("temp_c"), "—");
-                    thermalValue.setText("—".equals(tempC) ? safe(sensor.opt("raw"), "—")
-                            : tempC + " °C");
+            String temp = "—";
+            if (thermal != null) {
+                for (int i = 0; i < thermal.length(); i++) {
+                    JSONObject sensor = thermal.optJSONObject(i);
+                    if (sensor == null) continue;
+                    String name = sensor.optString("name", "").toLowerCase(Locale.ROOT);
+                    if (name.contains("cpu") || name.contains("gpu") || name.contains("soc")) {
+                        temp = safe(sensor.opt("temp_c"), safe(sensor.opt("raw"), "—"));
+                        break;
+                    }
                 }
-            } else {
-                thermalValue.setText("—");
+                if ("—".equals(temp) && thermal.length() > 0) {
+                    JSONObject sensor = thermal.optJSONObject(0);
+                    if (sensor != null) temp = safe(sensor.opt("temp_c"), safe(sensor.opt("raw"), "—"));
+                }
             }
+            setValue("hud_thermal", "—".equals(temp) ? temp : temp + " °C");
 
-            String pkg = fps == null ? "" : fps.optString("package", "");
+            String packageName = fps == null ? "" : fps.optString("package", "");
             String mode = getSharedPreferences("fpsmonitor", MODE_PRIVATE)
                     .getString("access_mode", TelemetryProvider.MODE_NORMAL);
-            String modeText = TelemetryProvider.modeLabel(mode) + " MODE";
-            status.setText(pkg.isEmpty() || "null".equals(pkg)
-                    ? modeText : pkg + " • " + modeText);
+            status.setText(packageName.isEmpty() || "null".equals(packageName)
+                    ? TelemetryProvider.modeLabel(mode) + " MODE"
+                    : packageName + " • " + TelemetryProvider.modeLabel(mode));
             status.setTextColor(0xFF6CE7C3);
-
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to parse or display telemetry", e);
+        } catch (Exception error) {
+            Log.e(TAG, "Telemetry display error", error);
             fpsValue.setText("N/A");
-            String detail = e.getClass().getSimpleName();
-            if (e.getMessage() != null) detail += ": " + e.getMessage();
-            fpsMeta.setText(shortText(detail));
+            fpsMeta.setText(shortText(error.getClass().getSimpleName() + ": " + error.getMessage()));
             status.setText("TELEMETRY UPDATE ERROR");
             status.setTextColor(0xFFFF9A9A);
         }
     }
 
-    private void updateScreenRefreshRate() {
-        try {
-            JSONObject info = NormalTelemetry.readDisplayInfo(this);
-            if (displayValue != null) displayValue.setText(safe(info.opt("refresh_rate_hz"), "—"));
-        } catch (Exception e) {
-            Log.e(TAG, "Unable to read display refresh rate", e);
-            if (displayValue != null) displayValue.setText("—");
-        }
+    private void setValue(String key, String value) {
+        TextView view = values.get(key);
+        if (view != null) view.setText(value);
     }
 
     private String formatCpuFrequency(Object value) {
@@ -524,8 +492,7 @@ public class OverlayService extends Service {
         if ("—".equals(raw)) return raw;
         try {
             double number = Double.parseDouble(raw);
-            double mhz = number >= 1000000 ? number / 1000000.0
-                    : number >= 1000 ? number / 1000.0 : number;
+            double mhz = number >= 1000000 ? number / 1000000.0 : number >= 1000 ? number / 1000.0 : number;
             return mhz >= 1000 ? String.format(Locale.US, "%.2f GHz", mhz / 1000.0)
                     : String.format(Locale.US, "%.0f MHz", mhz);
         } catch (NumberFormatException ignored) { return "—"; }
@@ -540,51 +507,48 @@ public class OverlayService extends Service {
 
     private String formatCoreUsage(JSONArray cores) {
         if (cores == null || cores.length() == 0) return "—";
-        StringBuilder result = new StringBuilder();
+        StringBuilder out = new StringBuilder();
         for (int i = 0; i < cores.length(); i++) {
             JSONObject core = cores.optJSONObject(i);
             if (core == null || core.isNull("usage_percent")) continue;
-            String id = core.optString("id", "cpu" + i).replace("cpu", "");
-            if (result.length() > 0) result.append("  ");
-            result.append(id).append(':').append(core.optInt("usage_percent", 0)).append('%');
+            if (out.length() > 0) out.append("  ");
+            out.append(core.optString("id", "cpu" + i).replace("cpu", ""))
+                    .append(':').append(core.optInt("usage_percent", 0)).append('%');
         }
-        if (result.length() == 0) return "Sampling…";
-        String text = result.toString();
-        return text.length() > 64 ? text.substring(0, 61) + "…" : text;
+        if (out.length() == 0) return "Sampling…";
+        return out.length() > 80 ? out.substring(0, 77) + "…" : out.toString();
     }
 
-    private String shortText(String value) {
-        if (value == null || value.trim().isEmpty()) return "Unknown telemetry error";
-        value = value.trim();
-        return value.length() > 90 ? value.substring(0, 87) + "..." : value;
+    private String shortText(String text) {
+        if (text == null || text.trim().isEmpty()) return "Telemetry unavailable";
+        text = text.trim();
+        return text.length() > 100 ? text.substring(0, 97) + "..." : text;
     }
 
     private String safe(Object value, String fallback) {
         if (value == null || value == JSONObject.NULL) return fallback;
-        String text = String.valueOf(value).trim();
-        if (text.isEmpty() || "N/A".equals(text)) return fallback;
-        return text;
+        String result = String.valueOf(value).trim();
+        return result.isEmpty() || "N/A".equalsIgnoreCase(result) ? fallback : result;
     }
 
     private String suffix(Object value, String suffix) {
-        String text = safe(value, "—");
-        return "—".equals(text) ? text : text + suffix;
+        String raw = safe(value, "—");
+        return "—".equals(raw) ? raw : raw + suffix;
     }
 
     private String percent(Object value) {
-        String text = safe(value, "—").trim();
-        if ("—".equals(text)) return text;
-        while (text.endsWith("%")) text = text.substring(0, text.length() - 1).trim();
-        return text.isEmpty() ? "—" : text + "%";
+        String raw = safe(value, "—");
+        if ("—".equals(raw)) return raw;
+        return raw.endsWith("%") ? raw : raw + "%";
     }
 
     private TextView action(String text) {
         TextView view = label(text, 16, Color.WHITE, true);
         view.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x553A5066);
-        bg.setCornerRadius(dp(9));
-        view.setBackground(bg);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0x553A5066);
+        background.setCornerRadius(dp(9));
+        view.setBackground(background);
         view.setClickable(true);
         return view;
     }
@@ -599,36 +563,66 @@ public class OverlayService extends Service {
         return view;
     }
 
-    private int dp(float value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    private void savePosition() {
+        getSharedPreferences("fpsmonitor", MODE_PRIVATE).edit()
+                .putInt("hud_x", Math.max(0, Math.round(params.x / getResources().getDisplayMetrics().density)))
+                .putInt("hud_y", Math.max(0, Math.round(params.y / getResources().getDisplayMetrics().density)))
+                .apply();
     }
 
-    @Override
-    public void onDestroy() {
+    private void saveSize() {
+        float density = getResources().getDisplayMetrics().density;
+        getSharedPreferences("fpsmonitor", MODE_PRIVATE).edit()
+                .putInt("hud_width", Math.round(params.width / density))
+                .putInt("hud_height", Math.round(params.height / density))
+                .apply();
+    }
+
+    private void clampWindowPosition() {
+        if (params == null) return;
+        params.x = clamp(params.x, 0, Math.max(0, screenWidthPx() - params.width));
+        params.y = clamp(params.y, 0, Math.max(0, screenHeightPx() - params.height));
+    }
+
+    private void updateWindow() {
+        if (windowManager == null || panel == null || params == null) return;
+        try { windowManager.updateViewLayout(panel, params); }
+        catch (Exception error) { Log.w(TAG, "Window layout update failed", error); }
+    }
+
+    private int screenWidthPx() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        windowManager.getDefaultDisplay().getRealMetrics(metrics);
+        return metrics.widthPixels;
+    }
+
+    private int screenHeightPx() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        windowManager.getDefaultDisplay().getRealMetrics(metrics);
+        return metrics.heightPixels;
+    }
+
+    private int clamp(int value, int min, int max) { return Math.max(min, Math.min(max, value)); }
+    private int dp(float value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
+
+    @Override public void onDestroy() {
         destroyed = true;
         pollInFlight.set(false);
         main.removeCallbacksAndMessages(null);
-
         if (windowManager != null && panel != null) {
             try { windowManager.removeView(panel); } catch (Exception ignored) { }
         }
         panel = null;
         worker.shutdownNow();
-
         String mode = getSharedPreferences("fpsmonitor", MODE_PRIVATE)
                 .getString("access_mode", TelemetryProvider.MODE_NORMAL);
         if (TelemetryProvider.MODE_SHIZUKU.equals(mode)) {
             try { ShizukuAccess.resetConnection(); } catch (Exception ignored) { }
         }
-
-        if (Build.VERSION.SDK_INT >= 24) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-        } else {
-            stopForeground(true);
-        }
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+        else stopForeground(true);
         super.onDestroy();
     }
 
-    @Override
-    public IBinder onBind(Intent intent) { return null; }
+    @Override public IBinder onBind(Intent intent) { return null; }
 }
