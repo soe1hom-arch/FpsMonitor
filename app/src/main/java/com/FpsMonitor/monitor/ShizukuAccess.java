@@ -93,9 +93,12 @@ final class ShizukuAccess {
                 data.recycle();
                 reply.recycle();
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // FIX: catch Throwable (bukan hanya Exception) supaya Error juga tertangkap
             resetConnection();
-            return new RootShell.Result(126, e.getMessage() == null ? "Shizuku unavailable" : e.getMessage());
+            String msg = e.getMessage();
+            if (msg == null || msg.isEmpty()) msg = e.getClass().getSimpleName();
+            return new RootShell.Result(126, "Shizuku unavailable: " + msg);
         }
     }
 
