@@ -13,8 +13,37 @@ final class TelemetryProvider {
     static final String MODE_ROOT = "root";
 
     private static final String TAG = "TelemetryProvider";
+    private static boolean frameStatsInitialized;
+    private static String frameStatsMode = "";
+    private static long frameStatsLastAttemptMs;
 
     private TelemetryProvider() {}
+
+    /** Starts a fresh SurfaceFlinger TimeStats capture once per HUD session. */
+    static synchronized void resetFrameStatsSession() {
+        frameStatsInitialized = false;
+        frameStatsMode = "";
+        frameStatsLastAttemptMs = 0L;
+    }
+
+    private static synchronized void ensureFrameStatsStarted(String mode) {
+        long now = System.currentTimeMillis();
+        if (MODE_NORMAL.equals(mode) || (frameStatsInitialized && mode.equals(frameStatsMode))) return;
+        if (mode.equals(frameStatsMode) && now - frameStatsLastAttemptMs < 15000L) return;
+        frameStatsMode = mode;
+        frameStatsLastAttemptMs = now;
+        RootShell.Result result = MODE_ROOT.equals(mode)
+                ? RootShell.runAsRoot("dumpsys SurfaceFlinger --timestats -clear -enable")
+                : ShizukuAccess.prepareFrameStats();
+        if (result != null && result.ok()) {
+            frameStatsInitialized = true;
+            frameStatsMode = mode;
+            Log.i(TAG, "SurfaceFlinger TimeStats capture started for " + mode);
+        } else {
+            String reason = result == null ? "no result" : result.diagnostic();
+            Log.w(TAG, "Unable to initialize SurfaceFlinger TimeStats: " + reason);
+        }
+    }
 
     static RootShell.Result collect(Context context, String mode) {
         String normalizedMode = normalizeMode(mode);
@@ -22,6 +51,8 @@ final class TelemetryProvider {
         if (MODE_NORMAL.equals(normalizedMode)) {
             return NormalTelemetry.collect(context);
         }
+
+        ensureFrameStatsStarted(normalizedMode);
 
         RootShell.Result result;
         if (MODE_ROOT.equals(normalizedMode)) {
