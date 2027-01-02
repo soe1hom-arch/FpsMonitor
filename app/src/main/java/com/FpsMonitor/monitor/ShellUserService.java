@@ -23,8 +23,6 @@ public final class ShellUserService extends Binder {
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
         if (code == TRANSACTION_CHECK_UID || code == TRANSACTION_COLLECT) {
             data.enforceInterface(DESCRIPTOR);
-            // Do not accept arbitrary shell text over Binder. Only expose the two
-            // fixed operations this app needs: provider check and telemetry collection.
             String command = code == TRANSACTION_CHECK_UID
                     ? "id -u"
                     : TelemetryCommand.build(System.nanoTime());
@@ -59,7 +57,7 @@ public final class ShellUserService extends Binder {
             readerThread.setDaemon(true);
             readerThread.start();
 
-            if (!process.waitFor(10, TimeUnit.SECONDS)) {
+            if (!process.waitFor(20, TimeUnit.SECONDS)) {
                 process.destroy();
                 if (!process.waitFor(500, TimeUnit.MILLISECONDS)) process.destroyForcibly();
                 readerThread.join(500);
