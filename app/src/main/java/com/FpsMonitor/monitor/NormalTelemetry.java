@@ -15,11 +15,14 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Public-API telemetry path. It intentionally does not pretend display Hz is game FPS. */
 final class NormalTelemetry {
     private static long previousTotal = -1;
     private static long previousIdle = -1;
+    private static final Map<String, long[]> previousCoreCounters = new HashMap<>();
 
     private NormalTelemetry() {}
 
@@ -53,6 +56,7 @@ final class NormalTelemetry {
             put(cpu, "frequency_khz", firstReadable(new String[]{
                     "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
                     "/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq"}));
+            put(cpu, "cores", readCpuCoreStats());
 
             ActivityManager activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
             ActivityManager.MemoryInfo memoryInfo = new ActivityManager.MemoryInfo();
@@ -75,7 +79,10 @@ final class NormalTelemetry {
             display = readDisplayInfo(context);
 
             put(gpu, "utilization", "N/A");
+            put(gpu, "utilization_source", "not exposed by public Android APIs");
             put(gpu, "frequency", "N/A");
+            put(gpu, "max_frequency", "N/A");
+            put(gpu, "vendor", "N/A");
 
             put(fps, "value", JSONObject.NULL);
             put(fps, "frame_time_ms", JSONObject.NULL);
@@ -132,6 +139,13 @@ final class NormalTelemetry {
         put(displayInfo, "height_px", height > 0 ? height : JSONObject.NULL);
         put(displayInfo, "refresh_rate_source", "Android Display API (active Display.Mode)");
         put(displayInfo, "refresh_rate_note", "Display refresh rate in Hz; not game-rendered FPS");
+        String measured = firstReadable(new String[]{
+                "/sys/class/drm/sde-crtc-0/measured_fps",
+                "/sys/devices/virtual/graphics/fb0/measured_fps"});
+        Double measuredValue = parsePositiveDouble(measured, 1000.0);
+        put(displayInfo, "measured_fps", measuredValue == null ? JSONObject.NULL : measuredValue);
+        put(displayInfo, "measured_fps_source", measuredValue == null
+                ? "unavailable (vendor node not readable)" : "vendor measured_fps sysfs");
         return displayInfo;
     }
 
@@ -150,6 +164,69 @@ final class NormalTelemetry {
             if (values.length > 5) idle += Long.parseLong(values[5]);
             return new long[]{total, idle};
         } catch (Exception ignored) { return null; }
+    }
+
+    private static JSONArray readCpuCoreStats() throws JSONException {
+        JSONArray result = new JSONArray();
+        Map<String, long[]> current = new HashMap<>();
+        try (BufferedReader reader = new BufferedReader(new FileReader("/proc/stat"))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.matches("cpu[0-9]+\\s+.*")) continue;
+                String[] fields = line.trim().split("\\s+");
+                if (fields.length < 5) continue;
+                long total = 0;
+                int limit = Math.min(fields.length - 1, 8);
+                for (int i = 1; i <= limit; i++) total += Long.parseLong(fields[i]);
+                long idle = Long.parseLong(fields[4]);
+                if (fields.length > 5) idle += Long.parseLong(fields[5]);
+                current.put(fields[0], new long[]{total, idle});
+            }
+        } catch (Exception ignored) {
+            return result;
+        }
+
+        synchronized (previousCoreCounters) {
+            for (Map.Entry<String, long[]> entry : current.entrySet()) {
+                String id = entry.getKey();
+                long[] now = entry.getValue();
+                long[] previous = previousCoreCounters.get(id);
+                JSONObject core = new JSONObject();
+                put(core, "id", id);
+                Object usage = JSONObject.NULL;
+                if (previous != null) {
+                    long dt = now[0] - previous[0];
+                    long di = now[1] - previous[1];
+                    if (dt > 0) usage = Math.max(0, Math.min(100,
+                            Math.round((dt - di) * 100.0 / dt)));
+                }
+                put(core, "usage_percent", usage);
+                String base = "/sys/devices/system/cpu/" + id + "/cpufreq/";
+                String index = id.substring(3);
+                put(core, "frequency_khz", firstReadable(new String[]{base + "scaling_cur_freq",
+                        "/sys/devices/system/cpu/cpufreq/policy" + index + "/scaling_cur_freq"}));
+                put(core, "max_frequency_khz", firstReadable(new String[]{base + "cpuinfo_max_freq",
+                        base + "scaling_max_freq"}));
+                put(core, "governor", firstReadable(new String[]{base + "scaling_governor"}));
+                String online = firstReadable(new String[]{"/sys/devices/system/cpu/" + id + "/online"});
+                put(core, "online", "N/A".equals(online) ? "1" : online);
+                result.put(core);
+            }
+            previousCoreCounters.clear();
+            previousCoreCounters.putAll(current);
+        }
+        return result;
+    }
+
+    private static Double parsePositiveDouble(String value, double upperBound) {
+        if (value == null || value.trim().isEmpty() || "N/A".equals(value)) return null;
+        try {
+            double parsed = Double.parseDouble(value.trim());
+            return parsed > 0 && parsed < upperBound && !Double.isInfinite(parsed)
+                    && !Double.isNaN(parsed) ? parsed : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     private static String firstReadable(String[] paths) {
